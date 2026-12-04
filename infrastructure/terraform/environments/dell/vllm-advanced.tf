@@ -1,0 +1,23 @@
+resource "helm_release" "sentinel_vllm_advanced" {
+  name      = "sentinel-vllm-advanced"
+  namespace = "sentinel-ai"
+  chart     = "${path.module}/charts/sentinel-vllm"
+  timeout   = 1800
+  wait      = true
+
+  values = [
+    yamlencode({
+      name                 = "sentinel-vllm-advanced"
+      model                = "RedHatAI/Qwen3.5-9B-NVFP4"
+      servedModelName      = "sentinel-llm-advanced"
+      port                 = 8081
+      dtype                = "auto"
+      gpuMemoryUtilization = "0.60"
+      maxModelLen          = "16384"
+      maxNumSeqs           = "1"
+      toolCallParser       = "qwen3_coder"
+      reasoningParser      = "qwen3"
+      languageModelOnly    = true
+    })
+  ]
+}

@@ -234,3 +234,20 @@ evaluations/reports/
 *.partial
 *.pem
 *.key
+
+# Terraform: retain source, examples and provider locks; exclude private inputs/state.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+*.backend.hcl
+crash.log
+crash.*.log
+*.kubeconfig
+*admin.conf
+id_rsa*
+id_ed25519*

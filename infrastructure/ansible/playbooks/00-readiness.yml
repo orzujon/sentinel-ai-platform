@@ -24,12 +24,15 @@
         argv: [cloud-init, status]
       changed_when: false
       register: sentinel_cloudinit
+      when: sentinel_require_cloud_init | default(true) | bool
+
 
     - name: Require completed cloud-init
       ansible.builtin.assert:
         that:
           - "'status: done' in sentinel_cloudinit.stdout"
         fail_msg: "cloud-init is not complete"
+      when: sentinel_require_cloud_init | default(true) | bool
 
     - name: Inspect guest IPv4 addresses
       ansible.builtin.command:
@@ -43,10 +46,20 @@
           - ansible_host in sentinel_guest_ips.stdout
         fail_msg: "Guest IP does not match the private inventory"
 
-    - name: Check passwordless sudo without escalation
+    - name: Check passwordless sudo when required
       ansible.builtin.command:
         argv: [sudo, -n, "true"]
       changed_when: false
+      when: sentinel_require_passwordless_sudo | default(true) | bool
+
+    - name: Verify Ansible can run as root using the supplied sudo password
+      become: true
+      ansible.builtin.command:
+        argv: [id, -u]
+      register: sentinel_sudo_check
+      changed_when: false
+      failed_when: sentinel_sudo_check.rc != 0 or sentinel_sudo_check.stdout != '0'
+      when: not (sentinel_require_passwordless_sudo | default(true) | bool)
 
     - name: Confirm Python runtime for subsequent Ansible modules
       ansible.builtin.command:

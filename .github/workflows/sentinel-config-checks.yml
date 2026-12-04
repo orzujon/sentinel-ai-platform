@@ -31,6 +31,10 @@ jobs:
         run: python infrastructure/ansible/tests/check_fresh_syntax.py
       - name: Validate non-mutating Stage 4 playbook syntax
         run: ansible-playbook --syntax-check infrastructure/ansible/playbooks/00-readiness.yml
+      - name: Validate recovered Dell workflows without executing them
+        run: |
+          ansible-playbook --syntax-check infrastructure/ansible/bootstrap-dell.yml
+          ansible-playbook --syntax-check infrastructure/ansible/bootstrap-dell-candidate.yml
       - name: Validate approved fresh-only KVP package installation syntax
         run: ansible-playbook --syntax-check infrastructure/ansible/playbooks/36-hyperv-kvp-package-apply.yml
       - name: Validate fresh-only Hyper-V KVP package preflight syntax

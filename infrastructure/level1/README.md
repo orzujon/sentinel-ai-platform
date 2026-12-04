@@ -1,3 +1,30 @@
+# VM provisioning: Windows and Hyper-V
+
+[Project home](../../README.md) · [Ansible](../ansible/README.md)
+
+This directory owns host preflight, image preparation, VM creation and the
+PowerShell orchestration of the fresh Kubernetes lab. “Level 1” is the retained
+code directory name; use the task names below to navigate.
+
+| Task | Start here |
+| --- | --- |
+| Understand the fresh two-node workflow | [Fresh cluster guide](FRESH-CLUSTER.md) |
+| Inspect its reported acceptance evidence | [Clean bootstrap acceptance](CLEAN-BOOTSTRAP-ACCEPTANCE.md) |
+| Find the fresh cluster command | [Invoke-SentinelFreshCluster.ps1](tools/Invoke-SentinelFreshCluster.ps1) |
+| Understand the original staged pipeline | [sentinel.ps1](sentinel.ps1) and the reference below |
+| Inspect the architecture | [Architecture](docs/ARCHITECTURE.md) |
+
+The November 2026 record reports a completed fresh bootstrap and reboot test.
+It supersedes the older “clean-room bootstrap pending” notes below for that
+specific profile. It does not establish a generic installer or current health.
+
+VM disks and host state remain at their existing locations. Moving source code
+does not relocate VMs, SSH trust stores or private configuration. Existing
+environments must be verified before selecting any provisioning operation.
+
+<details>
+<summary>Original staged pipeline reference and historical status</summary>
+
 > **Stage 5 update (2026-10-31):** A non-mutating `bootstrap-plan` route classifier has been introduced. Stages 1–4 were separately implemented and successfully exercised in the lab; full clean-room orchestration is **not yet implemented**. Stage 4 Kubernetes playbooks and live acceptance evidence are documented under `infrastructure/ansible/`.
 
 > This public README uses fictional example inventory. Run actual infrastructure operations only with separately approved private configuration and validated resource safeguards. The currently imported legacy PowerShell modules still contain environment-specific constants and are being reviewed for extraction.
@@ -616,3 +643,5 @@ registration -> actual authenticated SSH. It is **not** a blanket
 attestation of guest OS integrity or a claim that this is already
 integrated into the generic Stage 3 provisioning pipeline. Existing
 Kubernetes guests were never targets of these acceptance commands.
+
+</details>

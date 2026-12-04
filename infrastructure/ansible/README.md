@@ -1,3 +1,61 @@
+# Ansible: Ubuntu and Kubernetes
+
+[Project home](../../README.md) · [VM provisioning](../level1/README.md) · [Terraform services](../terraform/README.md)
+
+Ansible runs on a Linux controller (Ubuntu WSL in this lab), connects over SSH,
+prepares Ubuntu/containerd, installs Kubernetes, configures Flannel and validates
+the cluster. The numbered playbooks are implementation steps, not separate projects.
+
+## Choose the workflow
+
+| Task | Entry point | Notes |
+| --- | --- | --- |
+| Existing lab readiness and staged configuration | [Invoke-SentinelReadiness.ps1](Invoke-SentinelReadiness.ps1) | Readiness is the default; configuration modes have explicit approval gates |
+| Fresh Hyper-V cluster | [Fresh cluster workflow](../level1/FRESH-CLUSTER.md) | Coordinates VM creation, trust and this Ansible code; never replay bootstrap on occupied names |
+| Flannel and worker reconciliation | [reconcile.py](reconcile.py) | Separate plan/apply modes; active network probes require approval |
+| Dell VMware bootstrap | [bootstrap-dell-candidate.yml](bootstrap-dell-candidate.yml) | Recovered local candidate; modifies guests and embeds apply flags; not validated live from this checkout |
+| Earlier Dell bootstrap | [bootstrap-dell.yml](bootstrap-dell.yml) | Retained local partial workflow; not a complete fresh-machine installer |
+
+## Start with readiness
+
+From the repository root in PowerShell, with the existing private configuration
+clone and trusted host keys:
+
+```powershell
+.\infrastructure\ansible\Invoke-SentinelReadiness.ps1 -ConfigRepo 'C:\path\to\private-config'
+```
+
+Use the fresh-cluster entry point for the fresh Hyper-V profile. Dell uses a
+separate private inventory. Do not substitute one environment's inventory into
+another workflow. Dell candidate prerequisite packages come from the inventory;
+SSH credentials and sudo passwords are supplied privately at runtime.
+
+## Playbook map
+
+| Responsibility | Files in `playbooks/` |
+| --- | --- |
+| Identity and readiness | `00-readiness`, `05-fresh-identity` |
+| Ubuntu and container runtime | `10-baseline-discovery`, `15-ubuntu-prerequisites`, `20-containerd-baseline`, `30-reboot-persistence` |
+| Hyper-V integration | `35-hyperv-kvp-package-plan`, `36-hyperv-kvp-package-apply` |
+| Kubernetes packages | `40-kubernetes-discovery` through `80-kubernetes-package-install` |
+| Control plane and networking | `90-kubeadm-control-plane` through `120-reconcile-flannel` |
+| Worker and acceptance | `130-reconcile-worker`, `140-cluster-validate`, `150-active-network`, `160-worker-rebuild-plan`, `170-fresh-reboot-persistence` |
+
+All playbook filenames end in `.yml`. Existing numbers and paths remain stable
+because orchestrators and tests refer to them.
+
+## Local validation
+
+```powershell
+python -m unittest discover -s infrastructure/ansible/tests -p 'test_*.py'
+```
+
+See [stage 4.2](STAGE-4.2.md) and [stage 4.3](STAGE-4.3.md) for detailed gates.
+Live acceptance is distinct from offline tests and syntax checks.
+
+<details>
+<summary>Original readiness setup and troubleshooting (historical first increment)</summary>
+
 # Stage 4 — Ansible guest readiness (first increment)
 
 **Current scope: read-only inventory and readiness only.** No host bootstrap,
@@ -130,3 +188,5 @@ not reasons to switch off security checks.
 
 **Only after these gates pass:** Stage 4.2 Ansible OS baseline and containerd
 installation, in a separate reviewable change with explicit apply approval.
+
+</details>

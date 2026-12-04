@@ -1,0 +1,112 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: Default
+      runtimeClassName: nvidia
+      automountServiceAccountToken: false
+
+      nodeSelector:
+        kubernetes.io/hostname: sentinel-gpu01
+
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.32.0
+          args:
+            - --model
+            - {{ .Values.model | quote }}
+            - --served-model-name
+            - {{ .Values.servedModelName | quote }}
+            - --host
+            - "0.0.0.0"
+            - --port
+            - {{ .Values.port | quote }}
+            - --dtype
+            - {{ .Values.dtype | quote }}
+            - --gpu-memory-utilization
+            - {{ .Values.gpuMemoryUtilization | quote }}
+            - --max-model-len
+            - {{ .Values.maxModelLen | quote }}
+            - --max-num-seqs
+            - {{ .Values.maxNumSeqs | quote }}
+            - --enforce-eager
+            - --enable-auto-tool-choice
+            - --tool-call-parser
+            - {{ .Values.toolCallParser | quote }}
+            {{- if .Values.reasoningParser }}
+            - --reasoning-parser
+            - {{ .Values.reasoningParser | quote }}
+            {{- end }}
+            {{- if .Values.languageModelOnly }}
+            - --language-model-only
+            {{- end }}
+
+          ports:
+            - containerPort: {{ .Values.port }}
+              hostPort: {{ .Values.port }}
+
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+
+          volumeMounts:
+            - name: model-cache
+              mountPath: /root/.cache/huggingface
+            - name: shm
+              mountPath: /dev/shm
+
+          startupProbe:
+            httpGet:
+              host: 127.0.0.1
+              path: /health
+              port: {{ .Values.port }}
+            periodSeconds: 10
+            failureThreshold: 180
+
+          readinessProbe:
+            httpGet:
+              host: 127.0.0.1
+              path: /health
+              port: {{ .Values.port }}
+            periodSeconds: 10
+
+      volumes:
+        - name: model-cache
+          hostPath:
+            path: /var/lib/sentinel/huggingface
+            type: DirectoryOrCreate
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ .Release.Name }}
+  ports:
+    - port: {{ .Values.port }}
+      targetPort: {{ .Values.port }}
