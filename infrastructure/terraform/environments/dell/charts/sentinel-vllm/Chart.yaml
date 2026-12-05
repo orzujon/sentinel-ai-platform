@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sentinel-vllm
+description: Sentinel AI inference platform
+type: application
+version: 0.1.5
+appVersion: "0.32.0"

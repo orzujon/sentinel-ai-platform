@@ -1,0 +1,53 @@
+---
+- name: Check that Ansible can manage the Dell VMs
+  ansible.builtin.import_playbook: playbooks/00-readiness.yml
+
+- name: Detect Dell control-plane initialization
+  hosts: sentinel_control_plane
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [detect]
+  tasks:
+    - name: Check for kubeadm control-plane files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: false
+        get_mime: false
+      loop:
+        - /etc/kubernetes/admin.conf
+        - /etc/kubernetes/manifests/kube-apiserver.yaml
+        - /etc/kubernetes/pki/ca.key
+      register: dell_cp_files
+
+    - name: Count the files that exist
+      ansible.builtin.set_fact:
+        dell_cp_file_count: >-
+          {{ dell_cp_files.results | selectattr('stat.exists') | list | length }}
+
+    - name: Identify a fresh or previously initialized control plane
+      ansible.builtin.assert:
+        that:
+          - (dell_cp_file_count | int) in [0, 3]
+        success_msg: >-
+          {{ 'Control-plane files present' if (dell_cp_file_count | int) == 3
+             else 'No control-plane files present' }}
+        fail_msg: >-
+          Only {{ dell_cp_file_count }} of 3 control-plane files exist.
+          Inspect the partial initialization before continuing.
+
+- name: Initialize the Dell control plane when kubeadm files are absent
+  ansible.builtin.import_playbook: playbooks/90-kubeadm-control-plane.yml
+  vars:
+    dell_control_plane: "{{ groups['sentinel_control_plane'][0] }}"
+    sentinel_kubeadm_mode: apply
+    sentinel_cp_init_approved: true
+  when: (hostvars[dell_control_plane].dell_cp_file_count | int) == 0
+  tags: [control_plane_init]
+
+- name: Install Ubuntu prerequisites on both Dell nodes
+  ansible.builtin.import_playbook: playbooks/15-ubuntu-prerequisites.yml
+  tags: [ubuntu_prereqs]
+
+- name: Validate the finished Dell cluster
+  ansible.builtin.import_playbook: playbooks/140-cluster-validate.yml

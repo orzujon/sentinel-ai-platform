@@ -1,0 +1,372 @@
+---
+# Dell VMware bootstrap. Place beside playbooks/ and desired-state/ in infrastructure/ansible.
+# Uses the locally adapted 00-readiness.yml, 15-ubuntu-prerequisites.yml, and 110 readiness retry.
+# Credentials come from the controller's SSH agent and Ansible's become prompt.
+- name: Check the Dell inventory before changing any guest
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [always]
+  tasks:
+    - name: Require the Dell inventory groups and both intended nodes
+      ansible.builtin.assert:
+        that:
+          - groups.get('sentinel_control_plane', []) == ['sentinel-cp01']
+          - groups.get('sentinel_workers', []) == ['sentinel-w01']
+          - groups.get('sentinel_sandbox', []) | sort == ['sentinel-cp01', 'sentinel-w01']
+          - hostvars['sentinel-cp01'].ansible_host != hostvars['sentinel-w01'].ansible_host
+        fail_msg: Select the private Dell inventory with a distinct address for each Ubuntu VM.
+
+- name: Check guest identity and SSH access
+  ansible.builtin.import_playbook: playbooks/00-readiness.yml
+  vars:
+    sentinel_require_cloud_init: false
+    sentinel_require_passwordless_sudo: false
+
+- name: Detect Dell control-plane initialization
+  hosts: sentinel_control_plane
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [detect]
+  tasks:
+    - name: Check for kubeadm control-plane files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: false
+        get_mime: false
+      loop:
+        - /etc/kubernetes/admin.conf
+        - /etc/kubernetes/manifests/kube-apiserver.yaml
+        - /etc/kubernetes/pki/ca.key
+      register: dell_cp_files
+
+    - name: Count the files that exist
+      ansible.builtin.set_fact:
+        dell_cp_file_count: "{{ dell_cp_files.results | selectattr('stat.exists') | list | length }}"
+
+    - name: Stop if initialization files are incomplete or have unexpected types
+      ansible.builtin.assert:
+        that:
+          - (dell_cp_file_count | int) in [0, 3]
+          - >-
+            dell_cp_files.results | selectattr('stat.exists') | rejectattr('stat.isreg')
+            | list | length == 0
+        fail_msg: Inspect the partial kubeadm initialization before continuing.
+        success_msg: "{{ 'Control-plane files present' if (dell_cp_file_count | int) == 3 else 'No control-plane files present' }}"
+
+- name: Prepare APT metadata on fresh Ubuntu nodes
+  hosts: sentinel_sandbox
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Identify nodes which still need host preparation
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+        get_checksum: false
+        get_mime: false
+      register: dell_kubelet_file
+
+    - name: Refresh stale indexes on new nodes
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: not dell_kubelet_file.stat.exists
+
+- name: Install Ubuntu prerequisites on both Dell nodes
+  ansible.builtin.import_playbook: playbooks/15-ubuntu-prerequisites.yml
+  tags: [ubuntu_prereqs]
+
+- name: Inspect package sources and node state before first-install stages
+  hosts: sentinel_sandbox
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    dell_k8s_packages: [kubeadm, kubelet, kubectl]
+  tasks:
+    - name: Read installed Debian packages
+      ansible.builtin.package_facts:
+        manager: apt
+
+    - name: Inspect node configuration and APT source files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: false
+        get_mime: false
+      loop:
+        - /etc/kubernetes/kubelet.conf
+        - /etc/apt/sources.list.d/kubernetes.list
+        - /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+      register: dell_node_files
+
+    - name: Save each node's starting state for this run
+      ansible.builtin.set_fact:
+        dell_has_kubelet_config: "{{ dell_node_files.results[0].stat.exists }}"
+        dell_has_repo: "{{ dell_node_files.results[1].stat.exists }}"
+        dell_installed_k8s: "{{ dell_k8s_packages | intersect(ansible_facts.packages.keys() | list) }}"
+
+    - name: Reject partial sources, incomplete package sets and orphaned node state
+      ansible.builtin.assert:
+        that:
+          - dell_has_repo == dell_node_files.results[2].stat.exists
+          - dell_node_files.results | selectattr('stat.exists') | rejectattr('stat.isreg') | list | length == 0
+          - dell_installed_k8s | length in [0, 3]
+          - dell_installed_k8s | length == 0 or dell_has_repo
+          - not dell_has_kubelet_config or dell_installed_k8s | length == 3
+          - not dell_has_kubelet_config or hostvars['sentinel-cp01'].dell_cp_file_count | int == 3
+          - inventory_hostname != 'sentinel-cp01' or (dell_has_kubelet_config == (hostvars['sentinel-cp01'].dell_cp_file_count | int == 3))
+        fail_msg: Inspect this host's kubeadm files, package state and signed repository before resuming.
+
+    - name: Check the versions of already-installed Kubernetes packages
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.packages[item] | map(attribute='version') | unique | list == ['1.37.2-1.1']
+        fail_msg: An installed Kubernetes package differs from the Dell pin.
+      loop: "{{ dell_installed_k8s }}"
+
+    - name: Read any registered Kubernetes APT source
+      ansible.builtin.slurp:
+        src: /etc/apt/sources.list.d/kubernetes.list
+      register: dell_source
+      when: dell_has_repo
+
+    - name: Read the signing identity of the registered Kubernetes keyring
+      ansible.builtin.command:
+        argv: [gpg, --batch, --show-keys, --with-colons, /etc/apt/keyrings/kubernetes-apt-keyring.gpg]
+      register: dell_signer
+      changed_when: false
+      when: dell_has_repo
+
+    - name: Require the repo URL and signer used by the original repository stage
+      ansible.builtin.assert:
+        that:
+          - >-
+            dell_source.content | b64decode | trim ==
+            'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /'
+          - dell_signer.stdout is search('(?m)^fpr:::::::::DE15B14486CD377B9E876E1A234654DA9A296436:')
+        fail_msg: Existing package source or signing key differs from the reviewed Kubernetes source.
+      when: dell_has_repo
+
+    - name: Make sure already-configured nodes have the pinned containerd package
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.packages.get('containerd', []) | map(attribute='version') | list == ['2.2.2-0ubuntu1.2']
+      when: dell_has_kubelet_config
+
+    - name: Read active swap devices
+      ansible.builtin.command: swapon --show=NAME --noheadings
+      changed_when: false
+      register: dell_swap
+
+    - name: Turn off active swap on the Kubernetes guests
+      ansible.builtin.command: swapoff --all
+      when: dell_swap.stdout | trim | length > 0
+
+    - name: Disable fstab swap entries across reboots
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^(?![ \t]*#)([ \t]*\S+[ \t]+\S+[ \t]+swap(?:[ \t]+[^\n]*)?)$'
+        replace: '# \1'
+
+    - name: Create the private WSL folder used for package reports
+      ansible.builtin.file:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/state/sentinel/dell-vmware/kubernetes-repository"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+- name: Prepare containerd on unconfigured nodes
+  ansible.builtin.import_playbook: playbooks/20-containerd-baseline.yml
+  vars:
+    sentinel_apply_approved: true
+    sentinel_containerd_version: '2.2.2-0ubuntu1.2'
+  when: not hostvars[inventory_hostname].dell_has_kubelet_config
+
+- name: Bootstrap the signed repository on nodes that need it
+  ansible.builtin.import_playbook: playbooks/60-kubernetes-repository.yml
+  vars:
+    sentinel_repo_bootstrap_approved: true
+    sentinel_report_root: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/state/sentinel/dell-vmware/kubernetes-repository"
+  when: not hostvars[inventory_hostname].dell_has_repo
+
+- name: Resume package installation after a previous repository-only run
+  hosts: sentinel_sandbox
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Refresh indexes if the signed source was already present and packages are pending
+      ansible.builtin.apt:
+        update_cache: true
+      when: dell_has_repo and dell_installed_k8s | length == 0
+
+- name: Install Kubernetes packages on nodes that need them
+  ansible.builtin.import_playbook: playbooks/80-kubernetes-package-install.yml
+  vars:
+    sentinel_k8s_install_approved: true
+    sentinel_k8s_version: '1.37.2-1.1'
+  when: hostvars[inventory_hostname].dell_installed_k8s | length == 0
+
+- name: Check package holds and the runtime on both nodes
+  hosts: sentinel_sandbox
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Ensure holds on a resumed installation with all three exact versions
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop: "{{ dell_installed_k8s }}"
+
+    - name: Read package holds
+      ansible.builtin.command: apt-mark showhold
+      register: dell_holds
+      changed_when: false
+
+    - name: Require all three Kubernetes tools to be held
+      ansible.builtin.assert:
+        that:
+          - "['kubeadm', 'kubelet', 'kubectl'] | difference(dell_holds.stdout_lines) | length == 0"
+        fail_msg: One or more Kubernetes package holds are missing. Inspect this host before resuming.
+
+    - name: Require an active container runtime
+      ansible.builtin.command: systemctl is-active containerd
+      changed_when: false
+
+- name: Initialize the control plane only when its kubeadm files are absent
+  ansible.builtin.import_playbook: playbooks/90-kubeadm-control-plane.yml
+  vars:
+    sentinel_kubeadm_mode: apply
+    sentinel_cp_init_approved: true
+  when: hostvars['sentinel-cp01'].dell_cp_file_count | int == 0
+  tags: [control_plane_init]
+
+- name: Check the live Dell API and its networking before installing Flannel
+  hosts: sentinel_control_plane
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - desired-state/lab.yml
+  tasks:
+    - name: Load the repository's reviewed upstream release lock
+      ansible.builtin.assert:
+        that:
+          - kubernetes.flannel.version == 'v0.28.10'
+          - kubernetes.flannel.manifestSHA256 is match('^[0-9a-f]{64}$')
+
+    - name: Make the reviewed checksum available to the release playbook
+      ansible.builtin.set_fact:
+        dell_flannel_digest: "{{ kubernetes.flannel.manifestSHA256 }}"
+
+    - name: Wait for the control-plane API
+      ansible.builtin.command: kubectl --kubeconfig=/etc/kubernetes/admin.conf get --raw=/readyz
+      register: dell_api
+      until: dell_api.rc == 0 and dell_api.stdout | trim == 'ok'
+      retries: 30
+      delay: 4
+      changed_when: false
+
+    - name: Read the kubeadm cluster configuration
+      ansible.builtin.command: kubectl --kubeconfig=/etc/kubernetes/admin.conf -n kube-system get configmap kubeadm-config -o json
+      register: dell_cluster_config
+      changed_when: false
+
+    - name: Confirm the live cluster matches the network expected by the released manifest and tests
+      vars:
+        dell_cluster: "{{ (dell_cluster_config.stdout | from_json).data.ClusterConfiguration | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - dell_cluster.kubernetesVersion == 'v1.37.2'
+          - dell_cluster.networking.podSubnet == '10.244.0.0/16'
+          - dell_cluster.networking.serviceSubnet == '10.96.0.0/12'
+          - dell_cluster.networking.dnsDomain == 'cluster.local'
+
+    - name: Inspect the existing Flannel DaemonSet
+      ansible.builtin.command: kubectl --kubeconfig=/etc/kubernetes/admin.conf -n kube-flannel get daemonset kube-flannel-ds --ignore-not-found -o name
+      register: dell_flannel
+      changed_when: false
+
+- name: Install the reviewed Flannel release when absent
+  ansible.builtin.import_playbook: playbooks/110-flannel-release-apply.yml
+  vars:
+    sentinel_flannel_approved: true
+    sentinel_flannel_sha256: "{{ dell_flannel_digest }}"
+  when: dell_flannel.stdout | trim == ''
+
+- name: Verify the running Flannel deployment before letting a worker join
+  hosts: sentinel_control_plane
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Read deployed Flannel image
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig=/etc/kubernetes/admin.conf
+          - -n
+          - kube-flannel
+          - get
+          - ds
+          - kube-flannel-ds
+          - -o
+          - json
+      register: dell_flannel_ds
+      changed_when: false
+
+    - name: Check that the pinned Flannel runtime image is deployed
+      ansible.builtin.assert:
+        that:
+          - >-
+            'ghcr.io/flannel-io/flannel:v0.28.10' in
+            ((dell_flannel_ds.stdout | from_json).spec.template.spec.containers | map(attribute='image') | list)
+
+    - name: Wait for the control-plane Ready condition
+      ansible.builtin.command: kubectl --kubeconfig=/etc/kubernetes/admin.conf wait --for=condition=Ready node/sentinel-cp01 --timeout=180s
+      changed_when: false
+
+- name: Reconcile worker membership and verify Ready and InternalIP
+  ansible.builtin.import_playbook: playbooks/130-reconcile-worker.yml
+  vars:
+    sentinel_reconcile_mode: apply
+    sentinel_reconcile_approved: true
+
+- name: Wait for networking and DNS after the first worker joins
+  hosts: sentinel_control_plane
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Wait for Flannel on both nodes
+      ansible.builtin.command: kubectl --kubeconfig=/etc/kubernetes/admin.conf -n kube-flannel rollout status daemonset/kube-flannel-ds --timeout=180s
+      changed_when: false
+
+    - name: Wait for CoreDNS on the newly available worker
+      ansible.builtin.command: kubectl --kubeconfig=/etc/kubernetes/admin.conf -n kube-system rollout status deployment/coredns --timeout=180s
+      changed_when: false
+
+- name: Validate the finished cluster
+  ansible.builtin.import_playbook: playbooks/140-cluster-validate.yml
+
+- name: Choose one namespace name for this network test run
+  hosts: sentinel_control_plane
+  gather_facts: false
+  tasks:
+    - name: Keep the run ID stable through the probes and cleanup
+      ansible.builtin.set_fact:
+        sentinel_netcheck_namespace: "sentinel-netcheck-{{ lookup('ansible.builtin.password', '/dev/null', length=12, chars=['0123456789abcdef']) }}"
+
+- name: Exercise DNS, cross-node HTTP and ClusterIP routing
+  ansible.builtin.import_playbook: playbooks/150-active-network.yml
+  vars:
+    sentinel_reconcile_mode: apply
+    sentinel_reconcile_approved: true
+    sentinel_network_test_enabled: true
+    sentinel_netcheck_image: 'busybox:1.37.0'

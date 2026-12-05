@@ -1,0 +1,38 @@
+createServiceAccount: false
+customServiceAccountName: sa-sentinel-holmes
+
+enableTelemetry: false
+
+modelList:
+  sentinel-llm:
+    model: openai/sentinel-llm
+    api_base: http://sentinel-vllm.sentinel-ai.svc.cluster.local:8080/v1
+    api_key: local-only
+    temperature: 0
+    max_tokens: 1024
+
+toolsets:
+  kubernetes/core:
+    enabled: true
+  kubernetes/logs:
+    enabled: true
+  helm/core:
+    enabled: false
+  bash:
+    enabled: false
+  internet:
+    enabled: false
+  robusta:
+    enabled: false
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 3Gi
+
+additionalEnvVars:
+  - name: TOOL_MEMORY_LIMIT_MB
+    value: "2048"

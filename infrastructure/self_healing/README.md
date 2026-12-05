@@ -13,9 +13,8 @@ scale from 0 to 1. If the state is anything else, it reports HEALTHY, ABSTAIN,
 or BLOCKED rather than guessing what to do.
 
 This experiment is a real Kubernetes state reconciliation, **not** an LLM
-autonomously executing shell commands. The existing Sentinel AI API is still
-read-only and generates advisory investigation reports only. A future
-integration can consume Guardian's deterministic evidence; never treat an
+autonomously executing shell commands. A future Holmes integration
+can consume Guardian's deterministic evidence; never treat an
 LLM suggestion as authority to mutate resources.
 
 ## Run something interesting immediately — no cluster access needed

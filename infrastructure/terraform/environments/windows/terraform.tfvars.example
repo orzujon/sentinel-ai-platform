@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars and fill in the actual values. Never put the API key here.
+kubeconfig_path = "C:/path/to/private/kubeconfig"
+kube_context    = "sentinel"
+release_name    = "REPLACE_WITH_LIVE_RELEASE_NAME"
+namespace       = "REPLACE_WITH_LIVE_NAMESPACE"
+chart_version   = "3.274.0"
+
+# Reproduce the intended full chart values from the live Helm release.
+# Set apiKeyExistingSecret to the existing Secret name. Do not set datadog.apiKey.
+datadog_values = {
+  datadog = {
+    clusterName            = "REPLACE_WITH_WINDOWS_CLUSTER_NAME"
+    site                   = "REPLACE_WITH_DATADOG_SITE"
+    apiKeyExistingSecret   = "REPLACE_WITH_EXISTING_API_SECRET_NAME"
+  }
+  # Add the rest of the intended live chart values here before import.
+}

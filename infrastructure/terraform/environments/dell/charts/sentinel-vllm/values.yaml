@@ -1,0 +1,11 @@
+name: sentinel-vllm
+model: Qwen/Qwen2.5-1.5B-Instruct
+servedModelName: sentinel-llm
+port: 8080
+dtype: bfloat16
+gpuMemoryUtilization: "0.30"
+maxModelLen: "16384"
+maxNumSeqs: "1"
+toolCallParser: hermes
+reasoningParser: ""
+languageModelOnly: false

@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars and fill in the actual values. Never put the API key here.
+kubeconfig_path = "C:/path/to/private/kubeconfig"
+kube_context    = "REPLACE_WITH_CONFIRMED_DELL_CONTEXT"
+release_name    = "datadog"
+namespace       = "datadog"
+chart_version   = "3.274.0"
+
+# Create this Kubernetes Secret manually before the first Terraform apply.
+# It must contain the key `api-key`; keep the key value in KeePass, not here.
+datadog_values = {
+  datadog = {
+    clusterName          = "REPLACE_WITH_DELL_CLUSTER_NAME"
+    site                 = "REPLACE_WITH_DATADOG_SITE"
+    apiKeyExistingSecret = "REPLACE_WITH_DELL_API_SECRET_NAME"
+  }
+}

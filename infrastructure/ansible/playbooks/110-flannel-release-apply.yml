@@ -71,6 +71,9 @@
     - name: Check control-plane node readiness
       ansible.builtin.command:
         argv: [kubectl, --kubeconfig=/etc/kubernetes/admin.conf, get, node, "{{ inventory_hostname }}", -o, "jsonpath={.status.conditions[?(@.type=='Ready')].status}"]
+      until: ready.rc == 0 and (ready.stdout | trim) == 'True'
+      retries: 30
+      delay: 6
       register: ready
       changed_when: false
     - name: Confirm Ready condition
