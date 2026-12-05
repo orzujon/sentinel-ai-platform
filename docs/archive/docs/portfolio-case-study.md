@@ -4,7 +4,7 @@
 **Environment:** independent, local homelab with synthetic incidents  
 **Maturity:** working prototypes and verified lab stages; **not** a production AI platform
 
-[Source repository](../README.md) · [Inference benchmark](../benchmarks/2026-10-24-local-inference-baseline.md) · [RAG evaluation](../evaluations/2026-10-24-four-case-baseline.md) · [Infrastructure provisioning](../infrastructure/level1/README.md)
+[Source repository](../../../README.md) · [Inference benchmark](../benchmarks/2026-10-24-local-inference-baseline.md) · [RAG evaluation](../evaluations/2026-10-24-four-case-baseline.md) · [Infrastructure provisioning](../../../infrastructure/level1/README.md)
 
 ## Problem and engineering goal
 
@@ -87,9 +87,9 @@ Instead of advertising retrieval accuracy as diagnostic accuracy, I introduced *
 
 ### Kubernetes lab validation
 
-The source includes [read-only/approval-gated Ansible workflows](../infrastructure/ansible/), [cluster validation](../infrastructure/ansible/playbooks/140-cluster-validate.yml) and [active DNS/network checks](../infrastructure/ansible/playbooks/150-active-network.yml). In the local lab, I exercised a two-node control-plane/worker configuration and checked node readiness, Flannel, DNS, cross-node Pod traffic and Service routing.
+The source includes [read-only/approval-gated Ansible workflows](../../../infrastructure/ansible), [cluster validation](../../../infrastructure/ansible/playbooks/140-cluster-validate.yml) and [active DNS/network checks](../../../infrastructure/ansible/playbooks/150-active-network.yml). In the local lab, I exercised a two-node control-plane/worker configuration and checked node readiness, Flannel, DNS, cross-node Pod traffic and Service routing.
 
-The **local acceptance observations are not an independently verifiable production deployment report**. The existing [Level 1 README](../infrastructure/level1/README.md) records the present bootstrap limitations. Reproducible, clean-machine orchestration and a published redacted validation report are still outstanding.
+The **local acceptance observations are not an independently verifiable production deployment report**. The existing [Level 1 README](../../../infrastructure/level1/README.md) records the present bootstrap limitations. Reproducible, clean-machine orchestration and a published redacted validation report are still outstanding.
 
 ## How I would take this further
 

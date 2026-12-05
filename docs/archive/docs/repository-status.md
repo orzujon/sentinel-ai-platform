@@ -1,6 +1,6 @@
 # Consolidation status — 4 December 2026
 
-[Project home](../README.md)
+[Project home](../../../README.md)
 
 ## What was behind
 

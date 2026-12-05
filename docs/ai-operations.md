@@ -26,7 +26,7 @@ PowerShell / HTTP client (localhost:8000)
 - FastAPI health checks and 503 readiness behaviour during an Ollama outage.
 - Docker Compose build and persistent external Ollama model volume.
 - Synthetic `/api/investigate` requests and structured logs with request IDs.
-- Cold and warm inference phases (see [benchmark report](../benchmarks/2026-10-24-local-inference-baseline.md)).
+- Cold and warm inference phases (see [benchmark report](archive/benchmarks/2026-10-24-local-inference-baseline.md)).
 - Deterministic curated runbook search independently tested without a GPU.
 - GitHub Actions for API tests, Compose validation and API container build.
 
@@ -42,7 +42,7 @@ Invoke-RestMethod http://127.0.0.1:8000/healthz
 Invoke-RestMethod http://127.0.0.1:8000/readyz
 ```
 
-See [Compose operations](../docs/compose-operations.md) for migrating old standalone containers and safeguarding the existing model volume. This is not yet a clean-machine installer.
+See [Compose operations](archive/docs/compose-operations.md) for migrating old standalone containers and safeguarding the existing model volume. This is not yet a clean-machine installer.
 
 ## Runbook search (Day 2, first stage)
 
@@ -81,7 +81,7 @@ $r.metrics | Format-List
 * If nothing relevant matches, Sentinel **abstains without invoking Ollama**, returns `generation_status=abstained`, `sources=[]`, `model=null`, `metrics=null` and an explicit out-of-scope message. This protects exact no-match cases only; lexical false positives remain possible.
 * Source metadata comes from deterministic application retrieval, **not** the model's claims. Model-produced bracket citations are not yet independently verified.
 * `response_checks` flags mechanical errors (missing/unknown citations, section formatting, too many hypothesis bullets, and incomplete generation). Even when `status=formal_checks_passed`, **`human_review_required=true`**: it does not detect hallucinations or prove root-cause correctness.
-* Evaluations: [First RAG response](../evaluations/2026-10-24-first-rag-assessment.md) and [second RAG response](../evaluations/2026-10-24-second-rag-assessment.md). The [four-case benchmark](../evaluations/2026-10-24-four-case-baseline.md) records a significant no-match citation failure observed before abstention was implemented.
+* Evaluations: [First RAG response](archive/evaluations/2026-10-24-first-rag-assessment.md) and [second RAG response](archive/evaluations/2026-10-24-second-rag-assessment.md). The [four-case benchmark](archive/evaluations/2026-10-24-four-case-baseline.md) records a significant no-match citation failure observed before abstention was implemented.
 * The three-file keyword retriever is not a vector database, a robust abstention classifier or a complete prompt-injection defence.
 
 ## Day 2 labelled evaluation suite

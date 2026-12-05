@@ -8,11 +8,11 @@ AI incident investigation with explicit evidence and human review.”
 
 | Time | Explain | Show |
 | --- | --- | --- |
-| 0–1 min | The problem and the two lab tracks | [Case study](portfolio-case-study.md) |
+| 0–1 min | The problem and the two lab tracks | [Case study](archive/docs/portfolio-case-study.md) |
 | 1–2 min | Host provisioning, guest configuration and cluster validation | [Hyper-V entry point](../infrastructure/level1/tools/Invoke-SentinelFreshCluster.ps1), [Ansible map](../infrastructure/ansible/README.md) |
 | 2–3 min | Separate environments, shared modules and private state | [Terraform map](../infrastructure/terraform/README.md), [Datadog module](../infrastructure/terraform/modules/datadog-agent/main.tf) |
-| 3–4 min | Deterministic retrieval before model generation | [API](../api/main.py), [retrieval](../api/retrieval.py), [runbooks](../knowledge/runbooks/) |
-| 4–5 min | Evidence, failure modes and what remains unfinished | [Evaluation rubric](../evaluations/README.md), [baseline](../benchmarks/2026-10-24-local-inference-baseline.md) |
+| 3–4 min | Deterministic retrieval before model generation | [API](../api/main.py), [retrieval](../api/retrieval.py), [runbooks](../knowledge/runbooks) |
+| 4–5 min | Evidence, failure modes and what remains unfinished | [Evaluation rubric](../evaluations/README.md), [baseline](archive/benchmarks/2026-10-24-local-inference-baseline.md) |
 
 ## Useful answers
 
