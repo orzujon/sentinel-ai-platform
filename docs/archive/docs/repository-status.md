@@ -1,3 +1,5 @@
+> Historical record: the Docker/Ollama API prototype was retired on 5 December 2026. References to that stack below are superseded.
+
 # Consolidation status — 4 December 2026
 
 [Project home](../../../README.md)

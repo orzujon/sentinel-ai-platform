@@ -1,3 +1,5 @@
+> Historical record: the Docker/Ollama API prototype was retired on 5 December 2026. References to that stack below are superseded.
+
 # RFC 0003 — Sentinel Fabric: governed private cloud + AI-assisted operations
 
 **Status:** PROPOSED / DESIGN ONLY, 2026-11-03  
