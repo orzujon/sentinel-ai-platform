@@ -55,5 +55,6 @@ spec:
       gpu_node_name: example-gpu
       runtime_class_name: nvidia
       model_cache_path: /var/lib/example/models
+      enable_advanced_vllm: false
   vmware:
     product: unknown

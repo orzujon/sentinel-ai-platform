@@ -1,9 +1,10 @@
 ---
-# Stage 4.1: READ-ONLY guest readiness. No become, package installation or reboot.
+# Read-only guest readiness. Optional privilege checks; no installation or reboot.
 # Inventory must be generated from independently validated private configuration.
 - name: Verify isolated Linux guests before configuration
   hosts: sentinel_sandbox
   gather_facts: false
+  become: false
   any_errors_fatal: true
   serial: 1
   tasks:
@@ -36,21 +37,56 @@
 
     - name: Inspect guest IPv4 addresses
       ansible.builtin.command:
-        argv: [ip, -4, -o, addr, show]
+        argv: [ip, -j, "-4", addr, show]
       changed_when: false
       register: sentinel_guest_ips
 
-    - name: Require configured inventory address
-      ansible.builtin.assert:
-        that:
-          - ansible_host in sentinel_guest_ips.stdout
-        fail_msg: "Guest IP does not match the private inventory"
+    - name: Require exact inventory address and optional profile network
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import ipaddress, json, sys
+            address, interface, cidr = sys.argv[1:]
+            try:
+                expected = ipaddress.IPv4Address(address)
+                network = ipaddress.IPv4Network(cidr, strict=True) if cidr else None
+                links = json.load(sys.stdin)
+                if not isinstance(links, list):
+                    raise ValueError()
+                matches = []
+                for link in links:
+                    if interface and link.get('ifname') != interface:
+                        continue
+                    for entry in link.get('addr_info', []):
+                        if entry.get('family') != 'inet':
+                            continue
+                        if ipaddress.IPv4Address(entry['local']) != expected:
+                            continue
+                        if network is not None:
+                            observed = ipaddress.IPv4Interface(entry['local'] + '/' + str(entry['prefixlen']))
+                            if observed.network != network:
+                                continue
+                        matches.append(entry)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                sys.exit('Guest IPv4 inspection contains invalid address data')
+            if not matches:
+                sys.exit('Guest address, interface or prefix differs from the selected inventory')
+          - "{{ ansible_host }}"
+          - "{{ sentinel_private_interface | default('') }}"
+          - "{{ sentinel_node_cidr | default('') }}"
+        stdin: "{{ sentinel_guest_ips.stdout }}"
+        stdin_add_newline: false
+      changed_when: false
 
     - name: Check passwordless sudo when required
       ansible.builtin.command:
         argv: [sudo, -n, "true"]
       changed_when: false
-      when: sentinel_require_passwordless_sudo | default(true) | bool
+      when:
+        - sentinel_check_privilege | default(true) | bool
+        - sentinel_require_passwordless_sudo | default(true) | bool
 
     - name: Verify Ansible can run as root using the supplied sudo password
       become: true
@@ -59,7 +95,9 @@
       register: sentinel_sudo_check
       changed_when: false
       failed_when: sentinel_sudo_check.rc != 0 or sentinel_sudo_check.stdout != '0'
-      when: not (sentinel_require_passwordless_sudo | default(true) | bool)
+      when:
+        - sentinel_check_privilege | default(true) | bool
+        - not (sentinel_require_passwordless_sudo | default(true) | bool)
 
     - name: Confirm Python runtime for subsequent Ansible modules
       ansible.builtin.command:

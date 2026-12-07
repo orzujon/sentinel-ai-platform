@@ -50,8 +50,12 @@ spec:
             - {{ .Values.maxNumSeqs | quote }}
             - --enforce-eager
             - --enable-auto-tool-choice
+            {{- if .Values.toolCallParserSingleArgument }}
+            - {{ printf "--tool-call-parser=%s" .Values.toolCallParser | quote }}
+            {{- else }}
             - --tool-call-parser
             - {{ .Values.toolCallParser | quote }}
+            {{- end }}
             {{- if .Values.reasoningParser }}
             - --reasoning-parser
             - {{ .Values.reasoningParser | quote }}

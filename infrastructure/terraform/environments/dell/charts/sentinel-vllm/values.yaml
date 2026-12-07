@@ -11,5 +11,7 @@ gpuMemoryUtilization: "0.30"
 maxModelLen: "16384"
 maxNumSeqs: "1"
 toolCallParser: hermes
+# Preserve the existing base deployment's argv spelling during adoption.
+toolCallParserSingleArgument: true
 reasoningParser: ""
 languageModelOnly: false

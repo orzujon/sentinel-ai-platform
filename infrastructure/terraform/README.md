@@ -41,9 +41,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Initialization failed' }
 terraform "-chdir=$root" plan "-var-file=$inputs"
 ```
 
-Review the plan before applying. Advanced vLLM is defined but was absent from
-inspected state, so a Dell plan may propose creating it. State and resource
-addresses are unchanged by this source cleanup.
+Review the plan before applying. Choose `enable_advanced_vllm` from the verified
+live deployment and intended configuration. The default remains `true` for
+existing manual tfvars; `false` preserves absence or proposes removal of an
+already managed release. A `moved` block maps its old Terraform address to the
+new `[0]` instance, preserving an existing deployment when enabled. If the live
+release exists outside this state, reconcile its ownership separately; the switch
+does not import it. All other resource addresses remain unchanged.
 
 Dell's GPU node, RuntimeClass and model-cache path now come from variables shared
 by NVIDIA and vLLM. Compatibility defaults preserve existing manual tfvars; new
