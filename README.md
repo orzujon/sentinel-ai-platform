@@ -8,7 +8,7 @@ A platform engineering portfolio by [Orzu](https://github.com/orzujon).
 
 Four connected infrastructure projects. Two independent Kubernetes clusters.
 
-[Projects](#the-projects) · [Architecture](#the-architecture) · [Verified today](#what-works-today) · [Next milestones](#next-milestones)
+[Projects](#the-projects) · [Architecture](#the-architecture) · [In operation](#in-operation) · [Next milestones](#next-milestones)
 
 </div>
 
@@ -83,20 +83,19 @@ and Terraform state stay outside this public repository.
 guest readiness, cluster verification and Terraform plans. It does not expose an
 automatic apply, reset or delete command. [Configuration and commands →](infrastructure/config/README.md)
 
-## What works today
+## In operation
 
-| Evidence | What it demonstrates |
+| Capability | In the lab |
 | --- | --- |
 | **Hyper-V reboot test passed · December 2026** | The existing pair survived sequential reboots and passed Kubernetes, DNS, cross-node and Service connectivity checks. |
 | **Private profiles used for both clusters** | Explicit environment selection, cluster identity verification and separate state bindings. |
 | **vLLM deployed on Dell** | GPU model-serving deployments alongside Terraform definitions for monitoring and investigation services. |
 | **Offline regression checks** | Configuration, Ansible and Hyper-V tests, plus Terraform validation in the [manual check workflow](.github/workflows/check.yml). |
 
-This is an actively developed lab. A complete clean rebuild with the current code
-and an application-level acceptance run remain to be demonstrated. Deployed model
-servers do not yet demonstrate reliable GPU sharing between workloads. AI
-investigation output requires human review; automated remediation is not part of
-the platform.
+Hyper-V automation connects VM creation, trusted access, OS preparation and
+Kubernetes bootstrap. The existing cluster has also passed the reboot and active
+networking test. Dell hosts the GPU model-serving deployments, with Terraform
+managing cluster services. The next milestones extend this operating foundation.
 
 ## Take a closer look
 
