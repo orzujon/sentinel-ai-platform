@@ -15,7 +15,7 @@ param(
     [ValidateSet('preflight','runs','image-discover','prepare-images','verify-image','infra-plan','infra-provision','infra-verify','bootstrap-plan','bootstrap-verify')]
     [string]$Command = 'preflight',
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'config\lab.json'),
-    [string]$ConfigRepo = 'C:\Sentinel\config-readonly'
+    [string]$ConfigRepo = 'C:\Sentinel\private\config'
 )
 
 Set-StrictMode -Version Latest
