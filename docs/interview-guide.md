@@ -21,6 +21,15 @@ the Dell cluster but is excluded from VM guest preparation. Private profiles dri
 readiness, verification and Terraform plans for both existing clusters, plus
 Hyper-V provisioning and power commands.
 
-Both vLLM releases are running on Dell. Provisioning remains an explicit operation
+The existing Hyper-V pair passed the operator-run reboot and active networking
+test in December 2026. This demonstrates recovery and connectivity on the existing
+cluster; a clean rebuild using the current code remains a separate acceptance test.
+
+Both vLLM releases are deployed on Dell; reliable concurrent GPU sharing remains
+a planned milestone. Provisioning remains an explicit operation
 and refuses occupied VM names or storage; cleanup does not rebuild the clusters.
 The old Docker/Ollama API prototype is retired; it is not part of this architecture.
+
+Next: prove a disposable clean build, keep KVP tools aligned with kernel updates,
+benchmark shared GPU workloads, and publish an interactive showcase at aorzu.com.
+See the [current milestones](../README.md#next-milestones).
