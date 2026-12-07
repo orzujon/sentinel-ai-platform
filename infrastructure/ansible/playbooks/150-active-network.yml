@@ -21,7 +21,9 @@
           - sentinel_cp != sentinel_worker
           - groups['sentinel_control_plane'] | length == 1
           - groups['sentinel_workers'] | length == 1
-          - sentinel_netcheck_image == 'busybox:1.37.0'
+          - sentinel_netcheck_image is match('^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,250}$')
+          - "':' in sentinel_netcheck_image.rsplit('/', 1)[-1]"
+          - not sentinel_netcheck_image.endswith(':latest')
     - name: Report active probe intent without modifying the cluster
       ansible.builtin.debug:
         msg: "STAGE441_PLAN: mode={{ sentinel_reconcile_mode }} enabled={{ sentinel_network_test_enabled }} pods=2 nodes={{ sentinel_cp }},{{ sentinel_worker }} scope={{ sentinel_netcheck_namespace }} image={{ sentinel_netcheck_image }}"
@@ -190,7 +192,7 @@
               - python3
               - -c
               - "import ipaddress,sys; net=ipaddress.ip_network(sys.argv[1],strict=True); sys.exit(0 if all(ipaddress.ip_address(ip) in net for ip in sys.argv[2:]) else 1)"
-              - "{{ sentinel_pod_cidr | default('10.244.0.0/16') }}"
+              - "{{ sentinel_pod_cidr }}"
               - "{{ sentinel_probe_by_name['probe-cp'].status.podIP }}"
               - "{{ sentinel_probe_by_name['probe-worker'].status.podIP }}"
           changed_when: false

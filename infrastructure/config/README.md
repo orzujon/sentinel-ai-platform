@@ -4,6 +4,8 @@ Start at [`sentinel.py`](../../sentinel.py). It reads one named cluster from one
 explicit commit of the private `orzujon/sentinel-environment-config` repository.
 It can validate, render inputs, check existing machines, or run a Terraform plan.
 It cannot deploy, create VMs, import resources, reset nodes or migrate Terraform state.
+Explicit VM provisioning and power commands live in [Hyper-V](../hyperv/README.md)
+and read the same pinned private profile.
 
 | Cluster profile in the private repo | Infrastructure |
 | --- | --- |
@@ -16,9 +18,11 @@ Credentials stay in their existing secret stores. An external GPU node participa
 in cluster verification but is excluded from Ansible guest preparation.
 
 The real Hyper-V/Dell profiles are maintained in the private repo and have passed
-live cluster and guest checks. Its existing `lab.yaml` supports the older isolated
-lab route. Public fixtures are synthetic examples, never live defaults. Fresh VM
-provisioning retains its existing identity/approval gates and is a separate operation.
+live cluster and guest checks. Public fixtures are synthetic examples, never live
+defaults. Hyper-V's additional `provisioning` section selects the cached image,
+SSH key references, DNS, host address and capacity reserves. VM names, addresses,
+MACs, sizes and Kubernetes versions come from the same profile's existing fields.
+Provisioning retains VM identity checks and refuses occupied target slots.
 
 Install Python 3.10+ and `pip install -r infrastructure/config/requirements.txt`
 in a virtual environment. Then, from the repository root:
@@ -79,7 +83,7 @@ context. It checks cluster identity first and keeps the same service-account
 permissions. It is a credential plugin, not a command to run directly in a terminal.
 
 For an offline example: `python infrastructure/config/cluster.py --config-file infrastructure/config/fixtures/dell.example.yaml --environment dell`.
-The older `plan.py`, image catalog and `lab.example.yaml` support the existing
-Hyper-V route; they do not grant deployment approval.
+The older lab planner, image-catalog experiment and staged runners are historical
+source under `docs/archive/automation`; they are no longer supported entry points.
 
 [Home](../../README.md)

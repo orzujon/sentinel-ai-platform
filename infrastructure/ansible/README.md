@@ -1,31 +1,25 @@
 # Ansible — Ubuntu and Kubernetes
 
-Run from an Ubuntu/WSL controller with private inventory and trusted SSH keys.
+Ansible configures the guest operating system and Kubernetes. Hyper-V manages
+the virtual machines; Terraform manages services running in Kubernetes.
 
-| Task | Entry point |
+| Task | Start here |
 | --- | --- |
-| Existing-cluster readiness and verification | [sentinel.py](../config/README.md) — private profiles |
-| Existing lab readiness and staged setup | [Invoke-SentinelReadiness.ps1](Invoke-SentinelReadiness.ps1) |
-| Fresh Hyper-V cluster | [PowerShell orchestrator](../level1/tools/Invoke-SentinelFreshCluster.ps1) |
-| Flannel and worker reconciliation | [reconcile.py](reconcile.py) |
-| Earlier Dell fresh-build candidate | [bootstrap-dell-candidate.yml](bootstrap-dell-candidate.yml) — not the current three-node operations route |
+| Check the existing Hyper-V or Dell guests | [`sentinel.py readiness`](../config/README.md) |
+| Verify cluster identity, nodes and networking | [`sentinel.py verify`](../config/README.md) |
+| Build a new Hyper-V cluster | [Hyper-V provisioning](../hyperv/README.md) |
 
-For current clusters, follow the [private-profile commands](../config/README.md).
-The older isolated-lab route remains available from PowerShell:
+The private profile supplies names, addresses, SSH references, networks and
+package versions. `fresh_cluster.py` turns the pinned Hyper-V profile into inputs
+for `playbooks/`; it verifies the existing VM manifests and SSH trust first.
+Dell's external WSL2 GPU worker participates in cluster verification but is
+excluded from VM guest preparation.
 
-```powershell
-.\infrastructure\ansible\Invoke-SentinelReadiness.ps1 -ConfigRepo 'C:\path\to\private-config'
-```
+Run guest checks from Ubuntu/WSL. Credentials remain in the existing SSH agent,
+key stores and optional private sudo helper. Use the entry points above instead
+of invoking implementation playbooks with incomplete variables.
 
-Default mode checks readiness. Configuration modes require their existing approval
-gates. The Dell candidate modifies guests and embeds apply flags; it has passed
-syntax checks, not live acceptance. `bootstrap-dell.yml` is an older partial route.
+Older lab runners and incomplete bootstrap experiments are retained only in the
+[historical archive](../../docs/archive/automation/README.md).
 
-`playbooks/` contains the implementation steps; `tests/` contains offline checks.
-Do not mix the Dell, existing-lab and fresh-cluster inventories.
-The new profiles distinguish managed VM guests from external cluster members:
-Dell's WSL2 GPU worker is verified as a member, but never sent the VM baseline.
-Pod/service networks are Ansible variables; the fresh runner no longer rewrites
-playbook source text. Legacy defaults preserve the current setup during migration.
-
-[Detailed reference](../../docs/archive/infrastructure/ansible/README.md) · [Home](../../README.md)
+[Home](../../README.md)

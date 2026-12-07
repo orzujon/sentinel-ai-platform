@@ -1,5 +1,5 @@
 ---
-# EXACT cp01/w01 fresh-cluster only. Never applied in BOOTSTRAP.
+# Exactly the profile's two fresh-cluster nodes. Never applied in BOOTSTRAP.
 # Reboots one node at a time (worker first), after read-only VERIFY.
 # Ansible inventory is freshly constructed from the two KVP-verified,
 # known_hosts-pinned identities by fresh_cluster.py.
@@ -9,14 +9,17 @@
   become: true
   any_errors_fatal: true
   tasks:
-    - name: Require fixed two-node identity and exact approved stage
+    - name: Require pinned two-node identity and exact approved stage
       ansible.builtin.assert:
         that:
           - sentinel_fresh_stage == 'reboot-test'
-          - groups['sentinel_sandbox'] | sort == ['cp01', 'w01']
-          - groups['sentinel_control_plane'] == ['cp01']
-          - groups['sentinel_workers'] == ['w01']
-          - inventory_hostname in ['cp01', 'w01']
+          - sentinel_expected_nodes | length == 2
+          - sentinel_expected_cp != sentinel_expected_worker
+          - groups['sentinel_sandbox'] | sort == sentinel_expected_nodes | sort
+          - groups['sentinel_control_plane'] == [sentinel_expected_cp]
+          - groups['sentinel_workers'] == [sentinel_expected_worker]
+          - inventory_hostname in sentinel_expected_nodes
+          - ansible_host == sentinel_expected_node_ips[inventory_hostname]
     - name: Observe hostname
       ansible.builtin.command:
         argv: [hostname]
@@ -46,14 +49,13 @@
         that:
           - (before_services.results | map(attribute='stdout') | list) == ['active', 'active']
 
-- name: Reboot fresh worker then control plane sequentially
-  hosts: sentinel_sandbox
+- name: Reboot fresh worker before the control plane
+  hosts: sentinel_workers
   gather_facts: false
   become: true
   any_errors_fatal: true
   serial: 1
-  order: reverse_inventory
-  tasks:
+  tasks: &fresh_reboot_tasks
     - name: Reboot exactly this guest and await pinned-SSH return
       ansible.builtin.reboot:
         reboot_timeout: 600
@@ -89,7 +91,7 @@
           - (after_services.results | map(attribute='stdout') | list) == ['active', 'active']
           - (enabled_services.results | map(attribute='stdout') | list) == ['enabled', 'enabled']
     - name: Require recovered Kubernetes Node Ready before next guest reboot
-      # In the worker pass this runs on cp01 before cp01 is rebooted.
+      # In the worker pass this runs on the control plane before its reboot.
       # In the control-plane pass this waits for the restarted API to return.
       # This observes only; never changes Kubernetes Node objects.
       ansible.builtin.command:
@@ -101,7 +103,7 @@
           - --for=condition=Ready
           - "node/{{ inventory_hostname }}"
           - --timeout=60s
-      delegate_to: cp01
+      delegate_to: "{{ sentinel_expected_cp }}"
       register: after_node_ready
       changed_when: false
       until: after_node_ready.rc == 0
@@ -112,18 +114,26 @@
       ansible.builtin.command:
         argv: [kubectl, --kubeconfig=/etc/kubernetes/admin.conf, -n, kube-flannel,
                rollout, status, daemonset/kube-flannel-ds, --timeout=180s]
-      delegate_to: cp01
+      delegate_to: "{{ sentinel_expected_cp }}"
       changed_when: false
-      when: inventory_hostname == 'cp01'
+      when: inventory_hostname == sentinel_expected_cp
 
     - name: Require CoreDNS restored after both guests reboot
       ansible.builtin.command:
         argv: [kubectl, --kubeconfig=/etc/kubernetes/admin.conf, -n, kube-system,
                rollout, status, deployment/coredns, --timeout=180s]
-      delegate_to: cp01
+      delegate_to: "{{ sentinel_expected_cp }}"
       changed_when: false
-      when: inventory_hostname == 'cp01'
+      when: inventory_hostname == sentinel_expected_cp
 
     - name: Emit exact node recovery marker
       ansible.builtin.debug:
         msg: "FRESH_REBOOT_NODE_PASS: {{ inventory_hostname }} kubelet/containerd and Kubernetes Ready"
+
+- name: Reboot control plane only after worker recovery
+  hosts: sentinel_control_plane
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  serial: 1
+  tasks: *fresh_reboot_tasks

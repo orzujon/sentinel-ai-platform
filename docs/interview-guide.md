@@ -8,7 +8,7 @@ Ansible-managed Kubernetes, and Terraform-managed monitoring and GPU services.鈥
 | Explain | Show |
 | --- | --- |
 | One private profile per cluster; verified inputs for daily operations | [Configuration entry point](../infrastructure/config/README.md) |
-| Provision Ubuntu guests and configure Kubernetes | [Hyper-V](../infrastructure/level1/README.md) 路 [Ansible](../infrastructure/ansible/README.md) |
+| Provision Ubuntu guests and configure Kubernetes | [Hyper-V](../infrastructure/hyperv/README.md) 路 [Ansible](../infrastructure/ansible/README.md) |
 | Separate Windows/Dell environments and private state | [Terraform](../infrastructure/terraform/README.md) |
 | Run models on the GPU | [NVIDIA plugin](../infrastructure/terraform/environments/dell/nvidia.tf) 路 [vLLM](../infrastructure/terraform/environments/dell/vllm.tf) |
 | Configure incident investigation | [Holmes deployment and RBAC](../infrastructure/terraform/environments/dell/holmes.tf) 路 [Model and tool settings](../infrastructure/terraform/environments/dell/holmes-values.yaml) |
@@ -18,8 +18,9 @@ PowerShell owns host provisioning; Ansible owns guest configuration and cluster
 bootstrap; Terraform owns cluster services. State and credentials stay private.
 Dell's VMware VMs are currently created manually. Its WSL2 GPU worker belongs to
 the Dell cluster but is excluded from VM guest preparation. Private profiles drive
-readiness, verification and Terraform plans for both existing clusters.
+readiness, verification and Terraform plans for both existing clusters, plus
+Hyper-V provisioning and power commands.
 
-Both vLLM releases are running on Dell. Fresh-build routes retain separate
-acceptance requirements, and Guardian is an offline demo.
+Both vLLM releases are running on Dell. Provisioning remains an explicit operation
+and refuses occupied VM names or storage; cleanup does not rebuild the clusters.
 The old Docker/Ollama API prototype is retired; it is not part of this architecture.

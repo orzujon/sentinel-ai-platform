@@ -9,10 +9,13 @@
     - name: Require exactly the new cluster inventory
       ansible.builtin.assert:
         that:
-          - groups['sentinel_sandbox'] | sort == ['cp01', 'w01']
-          - groups['sentinel_control_plane'] == ['cp01']
-          - groups['sentinel_workers'] == ['w01']
-          - ansible_host == ('10.78.0.30' if inventory_hostname == 'cp01' else '10.78.0.31')
+          - sentinel_expected_nodes | length == 2
+          - sentinel_expected_cp != sentinel_expected_worker
+          - groups['sentinel_sandbox'] | sort == sentinel_expected_nodes | sort
+          - groups['sentinel_control_plane'] == [sentinel_expected_cp]
+          - groups['sentinel_workers'] == [sentinel_expected_worker]
+          - sentinel_expected_node_ips.keys() | list | sort == sentinel_expected_nodes | sort
+          - ansible_host == sentinel_expected_node_ips[inventory_hostname]
           - sentinel_fresh_stage in ['readiness', 'baseline', 'repository', 'packages', 'init', 'cni', 'join', 'verify', 'network-test', 'reboot-test']
     - name: Wait a bounded time for firstboot completion after KVP publication
       ansible.builtin.command:
@@ -44,13 +47,15 @@
           - -c
           - |
             import ipaddress,json,sys
-            targets=[ipaddress.ip_network('10.245.0.0/16'),ipaddress.ip_network('10.112.0.0/16')]
+            targets=[ipaddress.ip_network(cidr,strict=True) for cidr in sys.argv[1:]]
             for row in json.load(sys.stdin):
                 dst=row.get('dst','default')
                 if dst == 'default': continue
                 network=ipaddress.ip_network(dst,strict=False)
                 if any(network.overlaps(t) for t in targets):
                     raise SystemExit('BLOCKED: guest route overlaps new cluster CIDRs')
+          - "{{ sentinel_pod_cidr }}"
+          - "{{ sentinel_service_cidr }}"
         stdin: "{{ fresh_routes.stdout }}"
       changed_when: false
       when: sentinel_fresh_stage in ['readiness', 'baseline', 'repository', 'packages', 'init']
@@ -76,8 +81,8 @@
     - name: Reject old clusters and unexpected node registrations
       ansible.builtin.assert:
         that:
-          - "'cp01' in ((fresh_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list)"
-          - "((fresh_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list | difference(['cp01', 'w01'])) | length == 0"
-          - "((fresh_cluster_config.stdout | from_json).data.ClusterConfiguration | from_yaml).networking.podSubnet == '10.245.0.0/16'"
-          - "((fresh_cluster_config.stdout | from_json).data.ClusterConfiguration | from_yaml).networking.serviceSubnet == '10.112.0.0/16'"
+          - "sentinel_expected_cp in ((fresh_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list)"
+          - "((fresh_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list | difference(sentinel_expected_nodes)) | length == 0"
+          - "((fresh_cluster_config.stdout | from_json).data.ClusterConfiguration | from_yaml).networking.podSubnet == sentinel_pod_cidr"
+          - "((fresh_cluster_config.stdout | from_json).data.ClusterConfiguration | from_yaml).networking.serviceSubnet == sentinel_service_cidr"
       when: sentinel_fresh_stage in ['cni', 'join', 'verify', 'network-test', 'reboot-test']

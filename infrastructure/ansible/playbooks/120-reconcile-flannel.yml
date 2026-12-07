@@ -18,7 +18,7 @@
           - sentinel_flannel_sha256 is match('^[a-f0-9]{64}$')
           - sentinel_flannel_artifact.startswith('/home/')
           - sentinel_flannel_manifest | hash('sha256') == sentinel_flannel_sha256
-          - "(sentinel_pod_cidr | default('10.244.0.0/16')) in sentinel_flannel_manifest"
+          - "sentinel_pod_cidr in sentinel_flannel_manifest"
           - "('ghcr.io/flannel-io/flannel:' ~ sentinel_flannel_version) in sentinel_flannel_manifest"
         fail_msg: Desired-state artifact or security parameters failed verification
       no_log: true

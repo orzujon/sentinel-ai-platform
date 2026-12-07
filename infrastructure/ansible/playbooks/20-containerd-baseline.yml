@@ -8,13 +8,13 @@
   become: true
   any_errors_fatal: true
   vars:
-    sentinel_expected_containerd: "2.2.2-0ubuntu1.2"
     sentinel_runtime_marker: "# Managed by Sentinel Stage 4.2 - isolated sandbox only"
   tasks:
     - name: Require exact controller-approved package revision
       ansible.builtin.assert:
         that:
           - sentinel_containerd_version is defined
+          - sentinel_expected_containerd is defined
           - sentinel_containerd_version == sentinel_expected_containerd
           - sentinel_apply_approved | default(false) | bool
           - ansible_facts['distribution'] == "Ubuntu"
@@ -110,8 +110,6 @@
   become: true
   serial: 1
   any_errors_fatal: true
-  vars:
-    sentinel_expected_containerd: "2.2.2-0ubuntu1.2"
   tasks:
     - name: Install exact Ubuntu containerd revision without upgrading others
       ansible.builtin.apt:

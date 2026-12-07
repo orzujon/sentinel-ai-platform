@@ -10,7 +10,9 @@
         that:
           - sentinel_k8s_install_approved is defined
           - sentinel_k8s_install_approved is sameas true
-          - sentinel_k8s_version == '1.37.2-1.1'
+          - sentinel_kubernetes_version is match('^v[0-9]+[.][0-9]+[.][0-9]+$')
+          - sentinel_k8s_version is match('^[0-9]+[.][0-9]+[.][0-9]+-[A-Za-z0-9.+~]+$')
+          - sentinel_k8s_version.split('-')[0] == sentinel_kubernetes_version[1:]
     - name: Require reviewed exact signed repository source
       ansible.builtin.command: cat /etc/apt/sources.list.d/kubernetes.list
       changed_when: false
@@ -18,7 +20,7 @@
     - name: Check source
       ansible.builtin.assert:
         that:
-          - source.stdout == 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /'
+          - "source.stdout == 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/' ~ (sentinel_kubernetes_version.split('.')[:2] | join('.')) ~ '/deb/ /'"
     - name: Verify signing key fingerprint
       ansible.builtin.command:
         argv: [gpg, --batch, --show-keys, --with-colons, /etc/apt/keyrings/kubernetes-apt-keyring.gpg]
@@ -37,8 +39,8 @@
     - name: Assert exact signed candidate exists
       ansible.builtin.assert:
         that:
-          - "item.stdout is search('Candidate: 1[.]37[.]2-1[.]1')"
-          - "item.stdout is search('https://pkgs[.]k8s[.]io/core:/stable:/v1[.]37/deb/? +Packages')"
+          - "item.stdout is search('(?m)^[ ]*Candidate: ' ~ (sentinel_k8s_version | regex_escape) ~ '$')"
+          - "item.stdout is search('https://pkgs[.]k8s[.]io/core:/stable:/' ~ ((sentinel_kubernetes_version.split('.')[:2] | join('.')) | regex_escape) ~ '/deb/? +Packages')"
       loop: "{{ policies.results }}"
     - name: Check package state
       ansible.builtin.command:
@@ -54,7 +56,7 @@
     - name: Simulate pinned installation
       become: true
       ansible.builtin.command:
-        argv: [apt-get, -s, install, --no-install-recommends, "kubeadm=1.37.2-1.1", "kubelet=1.37.2-1.1", "kubectl=1.37.2-1.1"]
+        argv: [apt-get, -s, install, --no-install-recommends, "kubeadm={{ sentinel_k8s_version }}", "kubelet={{ sentinel_k8s_version }}", "kubectl={{ sentinel_k8s_version }}"]
       changed_when: false
       register: simulation
     - name: Forbid unexpected removal in simulation
@@ -74,9 +76,9 @@
     - name: Install reviewed exact Kubernetes packages
       ansible.builtin.apt:
         name:
-          - kubeadm=1.37.2-1.1
-          - kubelet=1.37.2-1.1
-          - kubectl=1.37.2-1.1
+          - "kubeadm={{ sentinel_k8s_version }}"
+          - "kubelet={{ sentinel_k8s_version }}"
+          - "kubectl={{ sentinel_k8s_version }}"
         state: present
         install_recommends: false
         allow_downgrade: false
@@ -94,7 +96,7 @@
     - name: Assert pinned version on all packages
       ansible.builtin.assert:
         that:
-          - versions.results | map(attribute='stdout') | unique | list == ['1.37.2-1.1']
+          - versions.results | map(attribute='stdout') | unique | list == [sentinel_k8s_version]
     - name: Verify package holds
       ansible.builtin.command: apt-mark showhold
       register: holds

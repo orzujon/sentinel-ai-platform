@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from plan import ConfigError, HEX_SHA, parse_yaml, read_pinned_config, require_keys
+from source import ConfigError, HEX_SHA, parse_yaml, read_pinned_config, require_keys
 
 API_VERSION = "infra.sentinel.dev/v1beta1"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +54,79 @@ def _int(value, minimum, maximum, label):
         raise ConfigError(f"Invalid {label}")
 
 
+def profile_sha256(profile):
+    return hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _windows_path(value, label):
+    value = _path(value, label)
+    if not re.match(r"^[A-Za-z]:[\\/]", value) or not PureWindowsPath(value).is_absolute():
+        raise ConfigError(f"{label} must be a local Windows drive path")
+    return PureWindowsPath(value)
+
+
+def _validate_provisioning(spec, environment):
+    if environment != 'hyperv':
+        raise ConfigError('VM provisioning is currently supported only for Hyper-V')
+    p = require_keys(spec['provisioning'], ('image', 'windowsPrivateKeyPath', 'windowsPublicKeyPath',
+                     'hostAddress', 'dnsServers', 'controllerStateRoot', 'controllerVmRoot', 'networkTestImage',
+                     'hostMemoryReserveGB', 'hostDiskReserveGB', 'flannelUpstreamSHA256'), label='provisioning')
+    image = require_keys(p['image'], ('path', 'sha256', 'buildId', 'sourceUrl'), label='provisioning image')
+    path = _windows_path(image['path'], 'source image')
+    cache = _windows_path(spec['host']['imageCache'], 'image cache')
+    if not path.is_relative_to(cache) or path == cache or path.suffix.lower() != '.img':
+        raise ConfigError('Source image must be an .img file inside the configured image cache')
+    _text(image['sha256'], 'source image digest', r'[a-f0-9]{64}')
+    _text(p['flannelUpstreamSHA256'], 'upstream Flannel digest', r'[a-f0-9]{64}')
+    _text(image['buildId'], 'source image build', r'20[0-9]{6}')
+    source = urlparse(_text(image['sourceUrl'], 'source image URL'))
+    if (source.scheme != 'https' or source.netloc != 'cloud-images.ubuntu.com' or source.query or source.fragment
+            or f"/release-{image['buildId']}/" not in source.path or not source.path.endswith('.img')):
+        raise ConfigError('Source image requires a dated Canonical HTTPS URL matching its build')
+    private = _windows_path(p['windowsPrivateKeyPath'], 'Windows SSH private key reference')
+    public = _windows_path(p['windowsPublicKeyPath'], 'Windows SSH public key reference')
+    if private == public:
+        raise ConfigError('Windows private and public SSH key references must differ')
+    vm_root = _windows_path(spec['host']['vmRoot'], 'VM root')
+    controller_vm_root = _path(p['controllerVmRoot'], 'controller VM root', posix=True)
+    expected_mount = PurePosixPath('/mnt', vm_root.drive[0].lower(), *vm_root.parts[1:])
+    if PurePosixPath(controller_vm_root) != expected_mount:
+        raise ConfigError('Controller VM root must explicitly match the WSL mount of the Windows VM root')
+    state_root = PurePosixPath(_path(p['controllerStateRoot'], 'controller state root', posix=True))
+    if len(state_root.parts) < 4 or state_root.parts[1] != 'home':
+        raise ConfigError('Controller state must be a private Linux directory below /home/<user>/')
+    if state_root.is_relative_to(PurePosixPath(controller_vm_root)):
+        raise ConfigError('Controller run state must be separate from VM identity state')
+    network = ipaddress.IPv4Network(spec['network']['nodeCIDR'])
+    try:
+        host = ipaddress.IPv4Address(p['hostAddress'])
+        dns = [ipaddress.IPv4Address(item) for item in p['dnsServers']] if isinstance(p['dnsServers'], list) else []
+    except (ValueError, TypeError):
+        raise ConfigError('Invalid provisioning host or DNS address') from None
+    if (host not in network or host in {network.network_address, network.broadcast_address}
+            or str(host) in {node['ip'] for node in spec['nodes']}):
+        raise ConfigError('Host address must be a distinct usable address in the node network')
+    if not 1 <= len(dns) <= 4 or len(set(dns)) != len(dns) or any(a.is_unspecified or a.is_multicast or a.is_loopback for a in dns):
+        raise ConfigError('Provisioning requires one to four distinct unicast DNS addresses')
+    _int(p['hostMemoryReserveGB'], 1, 1024, 'host RAM reserve')
+    _int(p['hostDiskReserveGB'], 1, 16384, 'host disk reserve')
+    _text(p['networkTestImage'], 'network diagnostic image', r'[A-Za-z0-9][A-Za-z0-9._:/@-]{0,250}')
+    if ':' not in p['networkTestImage'].rsplit('/', 1)[-1] or p['networkTestImage'].endswith(':latest'):
+        raise ConfigError('Network diagnostic image must have an explicit non-latest version or digest')
+
+
+def require_provisioning(profile):
+    profile = validate_profile(profile)
+    spec = profile['spec']
+    if profile['metadata']['name'] != 'hyperv' or 'provisioning' not in spec:
+        raise ConfigError('Hyper-V provisioning requires an explicit private provisioning section')
+    if len(spec['nodes']) != 2 or any(node['guestManagement'] != 'ansible' for node in spec['nodes']):
+        raise ConfigError('Fresh provisioning requires exactly one control plane and one Ansible worker')
+    if spec['ssh'].get('authentication', 'file') != 'file' or not spec['ssh']['requirePasswordlessSudo']:
+        raise ConfigError('Fresh provisioning requires an existing file SSH identity and passwordless sudo')
+    return profile
+
+
 def _nonsecret_tree(value, label="Terraform values", depth=0):
     """Reject credential fields and template expressions, never echo field values."""
     if depth > 20:
@@ -86,7 +159,7 @@ def validate_profile(document: dict) -> dict:
     environment = document["metadata"]["name"]
     if environment not in {"hyperv", "dell"}:
         raise ConfigError("Select exactly hyperv or dell")
-    spec = require_keys(document["spec"], ("provider", "nodes", "network", "ssh", "kubernetes", "host", "terraform"), ("vmware",), "spec")
+    spec = require_keys(document["spec"], ("provider", "nodes", "network", "ssh", "kubernetes", "host", "terraform"), ("vmware", "provisioning"), "spec")
     if spec["provider"] != {"hyperv": "hyperv", "dell": "vmware"}[environment]:
         raise ConfigError("Provider differs from selected cluster")
     net = require_keys(spec["network"], ("nodeCIDR", "podCIDR", "serviceCIDR", "privateInterface"), label="network")
@@ -236,7 +309,14 @@ def validate_profile(document: dict) -> dict:
                 raise ConfigError("VMware endpoint must be an HTTPS origin without credentials")
         if "credentialRef" in vmware:
             _text(vmware["credentialRef"], "VMware credential reference", r"(?:vault|credential)://[A-Za-z0-9/_-]{1,160}")
-    return copy.deepcopy(document)
+    if 'provisioning' in spec:
+        _validate_provisioning(spec, environment)
+    normalized = copy.deepcopy(document)
+    for node in normalized['spec']['nodes']:
+        for field in ('managementMAC', 'privateMAC'):
+            if field in node:
+                node[field] = node[field].upper()
+    return normalized
 
 
 def load_profile(repo, revision, environment):
@@ -361,16 +441,27 @@ def main():
     parser.add_argument("--revision")
     parser.add_argument("--environment", required=True, choices=("hyperv", "dell"))
     parser.add_argument("--output", help="New private directory outside checkout")
+    parser.add_argument("--emit-profile", action="store_true", help="Emit validated JSON only from a pinned private revision")
+    parser.add_argument("--require-provisioning", action="store_true", help="Require the explicit fresh Hyper-V provisioning contract")
     args = parser.parse_args()
     try:
         if args.config_file:
-            if args.output or args.revision:
+            if args.output or args.revision or args.emit_profile:
                 raise ConfigError("Local files support offline validation only")
             profile = validate_profile(parse_yaml(Path(args.config_file).read_text(encoding="utf-8")))
             if profile["metadata"]["name"] != args.environment:
                 raise ConfigError("Selected environment differs from profile")
         else:
             profile = load_profile(args.config_repo, args.revision, args.environment)
+        if args.require_provisioning:
+            profile = require_provisioning(profile)
+        if args.emit_profile:
+            if args.output:
+                raise ConfigError('Profile emission cannot also write a bundle')
+            resolved = {'configRevision': args.revision.lower(), 'profileSHA256': profile_sha256(profile)}
+            print(json.dumps({**profile, '_resolved': resolved}, sort_keys=True, separators=(',', ':')))
+            return
+        if args.config_repo:
             if args.output:
                 write_bundle(profile, args.revision, args.output)
         print(json.dumps({"cluster": args.environment, "status": "VALID", "deploymentPermitted": False, "bundleWritten": bool(args.output)}))
