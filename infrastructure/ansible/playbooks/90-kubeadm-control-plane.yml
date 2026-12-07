@@ -21,7 +21,7 @@
     - name: Block changed Kubernetes versions
       ansible.builtin.assert:
         that:
-          - packages.results | map(attribute='stdout') | list == ['1.37.2-1.1', '1.37.2-1.1', '1.37.2-1.1']
+          - packages.results | map(attribute='stdout') | list == [sentinel_k8s_version, sentinel_k8s_version, sentinel_k8s_version]
     - name: Verify containerd is available
       ansible.builtin.command: systemctl is-active containerd
       changed_when: false
@@ -52,10 +52,10 @@
       ---
       apiVersion: kubeadm.k8s.io/v1beta4
       kind: ClusterConfiguration
-      kubernetesVersion: {{ sentinel_kubernetes_version | default('v1.37.2') }}
+      kubernetesVersion: {{ sentinel_kubernetes_version }}
       networking:
-        podSubnet: {{ sentinel_pod_cidr | default('10.244.0.0/16') }}
-        serviceSubnet: {{ sentinel_service_cidr | default('10.96.0.0/12') }}
+        podSubnet: {{ sentinel_pod_cidr }}
+        serviceSubnet: {{ sentinel_service_cidr }}
         dnsDomain: cluster.local
       apiServer:
         certSANs:
@@ -98,7 +98,7 @@
       changed_when: false
     - name: Announce validated plan without exposing bootstrap secrets
       ansible.builtin.debug:
-        msg: "STAGE433_PLAN_READY: kubeadm v1.37.2 control-plane config validated against pinned private inventory"
+        msg: "STAGE433_PLAN_READY: kubeadm {{ sentinel_kubernetes_version }} control-plane config validated against pinned private inventory"
       when: sentinel_kubeadm_mode == 'plan'
     - name: Ensure kubeadm configuration directory exists for approved apply
       ansible.builtin.file:

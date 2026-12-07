@@ -13,18 +13,16 @@ import re
 import secrets
 import shlex
 import subprocess
+import sys
 import tempfile
+import urllib.request
 import uuid
 
 import yaml
 
-from reconcile import retrieve_verified_release
-
-NODES = {"cp01": "10.78.0.30", "w01": "10.78.0.31"}
-ROOT = Path("/mnt/c/Sentinel/FreshCluster/VMs")
-POD_CIDR = "10.245.0.0/16"
-SERVICE_CIDR = "10.112.0.0/16"
-FLANNEL_VERSION = "v0.28.10"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'config'))
+from cluster import (ConfigError, ansible_vars, load_profile, profile_sha256,
+                     render_inventory, require_provisioning)
 PLAYBOOKS = Path(__file__).resolve().parent / "playbooks"
 STAGES = {
     "readiness": "00-readiness.yml",
@@ -41,27 +39,38 @@ STAGES = {
 READ_ONLY = {"readiness", "verify"}
 
 
-class Blocked(ValueError):
+class Blocked(ConfigError):
     pass
 
 
-def validate_binding(name: str, manifest: dict, trusted_line: str) -> dict:
-    if name not in NODES:
+def validate_binding(profile: dict, revision: str, name: str, manifest: dict, trusted_line: str) -> dict:
+    profile = require_provisioning(profile)
+    nodes = {node['name']: node for node in profile['spec']['nodes']}
+    if name not in nodes:
         raise Blocked("Unknown fresh node")
-    suffix = NODES[name].rsplit(".", 1)[1]
+    node = nodes[name]
     expected = {"schema": 3, "purpose": "sentinel-fresh-cluster-v1", "node": name,
-                "privateIP": NODES[name], "managementMAC": "02AA780001" + suffix,
-                "privateMAC": "02AA780000" + suffix, "kubernetesInstall": False}
+                "privateIP": node['ip'], "managementMAC": node['managementMAC'].upper(),
+                "privateMAC": node['privateMAC'].upper(), "kubernetesInstall": False,
+                "sourceImageSHA256": profile['spec']['provisioning']['image']['sha256']}
     if any(type(manifest.get(k)) is not type(v) or manifest[k] != v for k, v in expected.items()):
         raise Blocked("Fresh manifest scope mismatch")
     if not re.fullmatch(r"[a-f0-9]{64}", manifest.get("nonce", "")):
         raise Blocked("Invalid provisioning nonce")
-    if not re.fullmatch(r"[a-f0-9]{64}", manifest.get("sourceImageSHA256", "")):
-        raise Blocked("Invalid image pin")
+    provenance = {'configRevision', 'profileSHA256'}
+    if provenance.intersection(manifest) and (
+            not provenance.issubset(manifest)
+            or not isinstance(manifest['configRevision'], str)
+            or not re.fullmatch(r'[a-f0-9]{40}', manifest['configRevision'])
+            or not isinstance(manifest['profileSHA256'], str)
+            or not re.fullmatch(r'[a-f0-9]{64}', manifest['profileSHA256'])):
+        raise Blocked('Provisioning manifest has malformed creation provenance')
+    # Creation provenance is historical; a later config commit can change unrelated
+    # settings. Exact VM fields above and UUID/nonce/host-key bindings stay required.
     if uuid.UUID(manifest["vmId"]).int == 0:
         raise Blocked("Empty VM identity")
     fields = trusted_line.strip().split()
-    if len(fields) != 3 or fields[:2] != [NODES[name], "ssh-ed25519"] or len(trusted_line.splitlines()) != 1:
+    if len(fields) != 3 or fields[:2] != [node['ip'], "ssh-ed25519"] or len(trusted_line.splitlines()) != 1:
         raise Blocked("Only one exact pinned ED25519 host record is allowed")
     wire = base64.b64decode(fields[2], validate=True)
     if len(wire) != 51 or not wire.startswith(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"):
@@ -69,8 +78,9 @@ def validate_binding(name: str, manifest: dict, trusted_line: str) -> dict:
     return {**manifest, "trustedLine": " ".join(fields) + "\n"}
 
 
-def validate_pair(bindings: list[dict]) -> None:
-    if len(bindings) != 2 or {b["node"] for b in bindings} != set(NODES):
+def validate_pair(profile: dict, bindings: list[dict]) -> None:
+    profile = require_provisioning(profile)
+    if len(bindings) != 2 or {b["node"] for b in bindings} != {n['name'] for n in profile['spec']['nodes']}:
         raise Blocked("Exactly the fresh pair is required")
     for field in ("vmId", "nonce", "trustedLine"):
         values = [b[field].lower() if field == "vmId" else b[field] for b in bindings]
@@ -82,27 +92,20 @@ def validate_pair(bindings: list[dict]) -> None:
         raise Blocked("Pair was built from different source images")
 
 
-def build_inventory(bindings: list[dict], key: str, trust: Path) -> dict:
-    validate_pair(bindings)
-    if not re.fullmatch(r"/home/[a-z][a-z0-9_-]*/\.ssh/id_ed25519", key):
-        raise Blocked("Unsupported existing WSL user key path")
-    ssh_options = shlex.join([
-        "-F", "none", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={trust}",
-        "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519",
-        "-o", "UpdateHostKeys=no", "-o", "VerifyHostKeyDNS=no", "-o", "BatchMode=yes",
-        "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
-        "-o", "PreferredAuthentications=publickey", "-o", "IdentitiesOnly=yes",
-        "-o", "IdentityAgent=none", "-o", "ForwardAgent=no", "-o", "ControlMaster=no",
-    ])
-    hosts = {}
-    for b in bindings:
-        hosts[b["node"]] = {"ansible_host": b["privateIP"], "ansible_user": "orzu",
-            "ansible_ssh_private_key_file": key, "ansible_ssh_common_args": ssh_options,
-            "ansible_python_interpreter": "/usr/bin/python3",
-            "sentinel_expected_hostname": b["node"], "sentinel_expected_nonce": b["nonce"]}
-    return {"all": {"children": {"sentinel_sandbox": {"hosts": hosts, "children": {
-        "sentinel_control_plane": {"hosts": {"cp01": {}}},
-        "sentinel_workers": {"hosts": {"w01": {}}}}}}}}
+def build_inventory(profile: dict, bindings: list[dict], trust: Path) -> dict:
+    validate_pair(profile, bindings)
+    selected = require_provisioning(profile)
+    selected['spec']['ssh']['knownHostsPath'] = str(trust)
+    inventory = render_inventory(selected)
+    by_name = {item['node']: item for item in bindings}
+    groups = inventory['all']['children']['sentinel_sandbox']['children']
+    for group in groups.values():
+        for name, host in group['hosts'].items():
+            host['ansible_ssh_common_args'] += ' ' + shlex.join([
+                '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'VerifyHostKeyDNS=no', '-o', 'ControlMaster=no'])
+            host['ansible_python_interpreter'] = '/usr/bin/python3'
+            host['sentinel_expected_nonce'] = by_name[name]['nonce']
+    return inventory
 
 
 def render_playbook(stage: str, source: str) -> str:
@@ -112,7 +115,24 @@ def render_playbook(stage: str, source: str) -> str:
     return source
 
 
-def render_flannel(payload: bytes, upstream_sha: str) -> bytes:
+def retrieve_verified_release(version: str, digest: str, destination: Path) -> None:
+    url = f'https://github.com/flannel-io/flannel/releases/download/{version}/kube-flannel.yml'
+    request = urllib.request.Request(url, headers={'User-Agent': 'Sentinel-HyperV/1.0'})
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            payload = response.read(250_001)
+    except Exception:
+        raise Blocked('Cannot fetch the pinned Flannel release over HTTPS') from None
+    if not 1_000 < len(payload) <= 250_000 or hashlib.sha256(payload).hexdigest() != digest:
+        raise Blocked('Flannel artifact size or digest differs from the private profile')
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(payload)
+
+
+def render_flannel(profile: dict, payload: bytes, upstream_sha: str) -> bytes:
+    spec = require_provisioning(profile)['spec']
+    version = spec['kubernetes']['flannelVersion']
     if not re.fullmatch(r"[a-f0-9]{64}", upstream_sha) or hashlib.sha256(payload).hexdigest() != upstream_sha:
         raise Blocked("Upstream Flannel digest mismatch")
     text = payload.decode("utf-8")
@@ -121,24 +141,23 @@ def render_flannel(payload: bytes, upstream_sha: str) -> bytes:
             and d.get("metadata", {}).get("name") == "kube-flannel-cfg"]
     if len(maps) != 1 or json.loads(maps[0]["data"]["net-conf.json"]).get("Network") != "10.244.0.0/16":
         raise Blocked("Unexpected upstream Flannel network configuration")
-    if text.count("10.244.0.0/16") != 1 or f"ghcr.io/flannel-io/flannel:{FLANNEL_VERSION}" not in text:
+    if text.count("10.244.0.0/16") != 1 or f"ghcr.io/flannel-io/flannel:{version}" not in text:
         raise Blocked("Unexpected Flannel release layout or version")
     network = json.loads(maps[0]["data"]["net-conf.json"])
-    network["Network"] = POD_CIDR
+    network["Network"] = spec['network']['podCIDR']
     maps[0]["data"]["net-conf.json"] = json.dumps(network, indent=2) + "\n"
     daemons = [d for d in docs if isinstance(d, dict) and d.get("kind") == "DaemonSet"
                and d.get("metadata", {}).get("name") == "kube-flannel-ds"]
     if len(daemons) != 1:
         raise Blocked("Expected exactly one Flannel DaemonSet")
     containers = [c for c in daemons[0]["spec"]["template"]["spec"]["containers"] if c.get("name") == "kube-flannel"]
-    if len(containers) != 1 or containers[0].get("image") != f"ghcr.io/flannel-io/flannel:{FLANNEL_VERSION}":
+    if len(containers) != 1 or containers[0].get("image") != f"ghcr.io/flannel-io/flannel:{version}":
         raise Blocked("Unexpected Flannel container")
     args = containers[0].get("args", [])
     if not isinstance(args, list) or "--kube-subnet-mgr" not in args or any(a.startswith("--iface") for a in args):
         raise Blocked("Unexpected Flannel interface arguments")
-    # Both guests have management + private NICs. Bind VXLAN to the seed's
-    # private sentinel0 interface rather than auto-selecting management DHCP.
-    containers[0]["args"] = [*args, "--iface=sentinel0"]
+    # Bind VXLAN to the profile's private NIC, not management DHCP.
+    containers[0]["args"] = [*args, '--iface=' + spec['network']['privateInterface']]
     return yaml.safe_dump_all(docs, sort_keys=False).encode("utf-8")
 
 
@@ -150,9 +169,14 @@ def require_approval(stage: str, approval: str | None) -> None:
         raise Blocked("Read-only stage does not accept approval")
 
 
-def load_bindings(root: Path) -> list[dict]:
+def load_bindings(profile: dict, revision: str) -> list[dict]:
+    profile = require_provisioning(profile)
+    root = Path(profile['spec']['provisioning']['controllerVmRoot'])
+    if any(parent.is_symlink() for parent in (root, *root.parents)):
+        raise Blocked('Symlinked VM identity state ancestry')
     bindings = []
-    for name in NODES:
+    for node in profile['spec']['nodes']:
+        name = node['name']
         folder = root / name
         for path in (folder, folder / "provisioning.json", folder / "trusted_known_hosts"):
             if path.is_symlink() or not path.exists():
@@ -161,28 +185,53 @@ def load_bindings(root: Path) -> list[dict]:
         trust = folder / "trusted_known_hosts"
         if manifest.stat().st_size > 4096 or trust.stat().st_size > 1024:
             raise Blocked("Oversized identity/trust record")
-        bindings.append(validate_binding(name, json.loads(manifest.read_text(encoding="utf-8-sig")),
+        bindings.append(validate_binding(profile, revision, name, json.loads(manifest.read_text(encoding="utf-8-sig")),
                                          trust.read_text(encoding="ascii")))
-    validate_pair(bindings)
+    validate_pair(profile, bindings)
     return bindings
+
+
+def stage_variables(profile: dict, stage: str, run: Path) -> dict:
+    profile = require_provisioning(profile)
+    spec = profile['spec']
+    names = {node['role']: node['name'] for node in spec['nodes']}
+    return {**ansible_vars(profile),
+        'sentinel_expected_cp': names['control-plane'],
+        'sentinel_expected_worker': names['worker'],
+        'sentinel_expected_containerd': spec['kubernetes']['containerdVersion'],
+        'sentinel_fresh_stage': stage,
+        'sentinel_apply_approved': stage == 'baseline',
+        'sentinel_repo_bootstrap_approved': stage == 'repository',
+        'sentinel_report_root': str(run),
+        'sentinel_k8s_install_approved': stage == 'packages',
+        'sentinel_kubeadm_mode': 'apply',
+        'sentinel_cp_init_approved': stage == 'init',
+        'sentinel_reconcile_mode': 'apply' if stage in {'cni', 'join', 'network-test'} else 'plan',
+        'sentinel_reconcile_approved': stage in {'cni', 'join', 'network-test'},
+        'sentinel_network_test_enabled': stage == 'network-test',
+        'sentinel_netcheck_namespace': 'sentinel-netcheck-' + secrets.token_hex(6),
+        'sentinel_netcheck_image': spec['provisioning']['networkTestImage'],
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=STAGES, required=True)
     parser.add_argument("--approval")
-    parser.add_argument("--key", required=True)
-    parser.add_argument("--flannel-sha256")
+    parser.add_argument('--config-repo', required=True)
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--environment', choices=['hyperv'], default='hyperv')
     args = parser.parse_args()
     require_approval(args.stage, args.approval)
+    profile = require_provisioning(load_profile(args.config_repo, args.revision, args.environment))
+    spec = profile['spec']
     if os.name != "posix" or not str(Path.home()).startswith("/home/"):
         raise Blocked("Run through the Windows controller in the existing WSL Ubuntu environment")
-    if args.stage == "cni" and not re.fullmatch(r"[a-f0-9]{64}", args.flannel_sha256 or ""):
-        raise Blocked("CNI needs the independently reviewed upstream v0.28.10 SHA256")
-    if not Path(args.key).is_file():
+    key = Path(spec['ssh']['privateKeyPath'])
+    if not key.is_file() or any(parent.is_symlink() for parent in (key, *key.parents)):
         raise Blocked("Existing WSL login key missing")
-    bindings = load_bindings(ROOT)
-    state = Path.home() / ".local/state/sentinel-fresh"
+    bindings = load_bindings(profile, args.revision)
+    state = Path(spec['provisioning']['controllerStateRoot'])
     # Reject symlinked state ancestry before mkdir/write.
     for parent in (state, *state.parents):
         if parent.is_symlink():
@@ -197,35 +246,21 @@ def main() -> int:
         trust = run / "known_hosts"
         trust.write_text("".join(b["trustedLine"] for b in bindings), encoding="ascii")
         inventory = run / "inventory.json"
-        inventory.write_text(json.dumps(build_inventory(bindings, args.key, trust)), encoding="utf-8")
-        variables = {
-            "sentinel_pod_cidr": POD_CIDR,
-            "sentinel_service_cidr": SERVICE_CIDR,
-            "sentinel_fresh_stage": args.stage,
-            "sentinel_apply_approved": args.stage == "baseline",
-            "sentinel_containerd_version": "2.2.2-0ubuntu1.2",
-            "sentinel_repo_bootstrap_approved": args.stage == "repository",
-            "sentinel_report_root": str(run),
-            "sentinel_k8s_install_approved": args.stage == "packages",
-            "sentinel_k8s_version": "1.37.2-1.1",
-            "sentinel_kubeadm_mode": "apply",
-            "sentinel_cp_init_approved": args.stage == "init",
-            "sentinel_reconcile_mode": "apply" if args.stage in {"cni", "join", "network-test"} else "plan",
-            "sentinel_reconcile_approved": args.stage in {"cni", "join", "network-test"},
-            "sentinel_network_test_enabled": args.stage == "network-test",
-            "sentinel_netcheck_namespace": "sentinel-netcheck-" + secrets.token_hex(6),
-            "sentinel_netcheck_image": "busybox:1.37.0",
-        }
+        inventory.write_text(json.dumps(build_inventory(profile, bindings, trust)), encoding="utf-8")
+        variables = stage_variables(profile, args.stage, run)
         hashes = {}
         if args.stage == "cni":
             upstream = run / "flannel-upstream.yml"
-            retrieve_verified_release(FLANNEL_VERSION, args.flannel_sha256, upstream)
-            rendered = render_flannel(upstream.read_bytes(), args.flannel_sha256)
+            upstream_sha = spec['provisioning']['flannelUpstreamSHA256']
+            retrieve_verified_release(spec['kubernetes']['flannelVersion'], upstream_sha, upstream)
+            rendered = render_flannel(profile, upstream.read_bytes(), upstream_sha)
             artifact = run / "flannel-fresh.yml"
             artifact.write_bytes(rendered)
             digest = hashlib.sha256(rendered).hexdigest()
-            hashes = {"upstreamSHA256": args.flannel_sha256, "renderedSHA256": digest}
-            variables.update(sentinel_flannel_version=FLANNEL_VERSION,
+            if digest != spec['kubernetes']['flannelSHA256']:
+                raise Blocked('Rendered Flannel artifact differs from the pinned cluster profile')
+            hashes = {"upstreamSHA256": upstream_sha, "renderedSHA256": digest}
+            variables.update(sentinel_flannel_version=spec['kubernetes']['flannelVersion'],
                              sentinel_flannel_sha256=digest, sentinel_flannel_artifact=str(artifact))
         source = (PLAYBOOKS / STAGES[args.stage]).read_text(encoding="utf-8")
         rendered_playbook = run / "stage.yml"
@@ -236,13 +271,14 @@ def main() -> int:
         (run / "ansible.cfg").write_text("[defaults]\nhost_key_checking=True\nretry_files_enabled=False\n[ssh_connection]\nssh_args=-C -o ControlMaster=no\n", encoding="ascii")
         results = []
         audit = {"profile": "sentinel-fresh-cluster-v1", "stage": args.stage,
+                 "configRevision": args.revision.lower(), "profileSHA256": profile_sha256(profile),
                  "vmIds": [b["vmId"] for b in bindings], "imageSHA256": bindings[0]["sourceImageSHA256"],
                  "sourcePlaybookSHA256": hashlib.sha256(source.encode()).hexdigest(), **hashes,
                  "status": "failed", "steps": results}
         try:
             for playbook in (PLAYBOOKS / "05-fresh-identity.yml", PLAYBOOKS / "00-readiness.yml", rendered_playbook):
                 # Revalidate local binding files before each stage; never use a completion flag to skip identity.
-                if load_bindings(ROOT) != bindings:
+                if load_bindings(profile, args.revision) != bindings:
                     raise Blocked("Binding changed during stage")
                 completed = subprocess.run(["ansible-playbook", "-i", str(inventory),
                     "-e", "@" + str(variables_path), str(playbook)], env=env, check=False)

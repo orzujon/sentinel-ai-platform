@@ -334,7 +334,8 @@ def main():
         elif args.action == 'hyperv-plan':
             if args.environment != 'hyperv' or os.name != 'nt':
                 raise ConfigError('Hyper-V host inspection requires the hyperv profile on Windows')
-            run(['powershell.exe','-NoProfile','-File',str(ROOT/'infrastructure/level1/tools/Get-SentinelProfilePlan.ps1'),'-ProfilePath',str(output/'profile.json')])
+            run(['powershell.exe','-NoProfile','-File',str(ROOT/'infrastructure/hyperv/tools/Get-SentinelProfilePlan.ps1'),
+                 '-ConfigRepo',args.config_repo,'-Revision',args.revision,'-Environment','hyperv'])
             status = 'HOST_INSPECTED'
         print(json.dumps({'cluster':args.environment,'configRevision':args.revision,'status':status,'deploymentPermitted':False, **details}))
     except (ConfigError, OSError, ValueError, subprocess.SubprocessError) as exc:

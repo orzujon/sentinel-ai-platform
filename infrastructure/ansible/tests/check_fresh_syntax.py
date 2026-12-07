@@ -5,16 +5,21 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fresh_cluster as fresh
+
+fixture = Path(__file__).resolve().parents[2] / 'config/fixtures/hyperv.example.yaml'
+profile = fresh.require_provisioning(yaml.safe_load(fixture.read_text()))
+nodes = {node['role']: node['name'] for node in profile['spec']['nodes']}
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     inventory = root / "inventory.json"
     inventory.write_text(json.dumps({"all": {"children": {"sentinel_sandbox": {"children": {
-        "sentinel_control_plane": {"hosts": {"cp01": {}}},
-        "sentinel_workers": {"hosts": {"w01": {}}}
+        "sentinel_control_plane": {"hosts": {nodes['control-plane']: {}}},
+        "sentinel_workers": {"hosts": {nodes['worker']: {}}}
     }}}}}))
     paths = [fresh.PLAYBOOKS / "05-fresh-identity.yml"]
     for stage, source in fresh.STAGES.items():
@@ -22,4 +27,5 @@ with tempfile.TemporaryDirectory() as directory:
         path.write_text(fresh.render_playbook(stage, (fresh.PLAYBOOKS / source).read_text()))
         paths.append(path)
     for path in paths:
-        subprocess.run(["ansible-playbook", "--syntax-check", "-i", str(inventory), str(path)], check=True)
+        subprocess.run(["ansible-playbook", "--syntax-check", "-i", str(inventory),
+                        '-e', json.dumps(fresh.stage_variables(profile, 'readiness', root)), str(path)], check=True)

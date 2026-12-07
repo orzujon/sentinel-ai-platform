@@ -44,6 +44,22 @@ spec:
     memoryGB: 4
     vcpus: 2
     diskGB: 60
+  provisioning:
+    image:
+      path: C:/ExampleLab/Images/ubuntu/example.img
+      sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+      buildId: '20261016'
+      sourceUrl: https://cloud-images.ubuntu.com/releases/26.04/release-20261016/ubuntu-26.04-server-cloudimg-amd64.img
+    windowsPrivateKeyPath: C:/ExampleUser/.ssh/id_ed25519
+    windowsPublicKeyPath: C:/ExampleUser/.ssh/id_ed25519.pub
+    hostAddress: 192.0.2.1
+    dnsServers: [192.0.2.53]
+    controllerStateRoot: /home/example/.local/state/sentinel-fresh
+    controllerVmRoot: /mnt/c/ExampleLab/VMs
+    networkTestImage: busybox:1.37.0
+    flannelUpstreamSHA256: '0000000000000000000000000000000000000000000000000000000000000000'
+    hostMemoryReserveGB: 6
+    hostDiskReserveGB: 20
   terraform:
     root: windows
     statePath: C:/Private/hyperv/terraform.tfstate
