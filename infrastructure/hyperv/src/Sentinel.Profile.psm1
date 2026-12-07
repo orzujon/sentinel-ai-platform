@@ -29,13 +29,16 @@ function Invoke-SentinelNativeProbe {
     param([Parameter(Mandatory)][string]$FilePath,
         [Parameter(Mandatory)][string[]]$Arguments)
     # Resolve before relaxing error handling: a missing executable is not a boot delay.
-    $command = Get-Command $FilePath -CommandType Application -ErrorAction Stop
+    $command = @(Get-Command $FilePath -CommandType Application -ErrorAction Stop)[0]
     # Windows PowerShell 5.1 promotes native stderr to errors even with 2>$null.
     # These preferences are function-local; identity checks remain terminating.
     $ErrorActionPreference = 'Continue'
     $PSNativeCommandUseErrorActionPreference = $false
+    # Never reuse an earlier command's success if the executable cannot launch.
+    $global:LASTEXITCODE = $null
     $stdout = @(& $command.Source @Arguments 2>$null)
-    $exitCode = $LASTEXITCODE
+    $exitCode = $global:LASTEXITCODE
+    if ($null -eq $exitCode) { throw "BLOCKED: native probe could not launch: $($command.Source)" }
     [pscustomobject]@{ ExitCode=$exitCode; Output=$stdout }
 }
 Export-ModuleMember -Function Read-SentinelHyperVProfile, Get-SentinelKubernetesVerificationTarget, Invoke-SentinelNativeProbe
