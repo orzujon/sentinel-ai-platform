@@ -1,10 +1,11 @@
-"""Offline profile, trust, approval and rendering tests. No subprocess/network calls."""
+"""Offline profile, trust, approval and rendering tests. No guest/network calls."""
 import base64
 import copy
 import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 from pathlib import Path
 import sys
 import unittest
@@ -132,10 +133,9 @@ class FreshClusterTests(unittest.TestCase):
             rendered=fresh.render_playbook(stage,source)
             self.assertIsInstance(yaml.safe_load(rendered),list)
             if stage=='init':
-                self.assertIn(fresh.SERVICE_CIDR,rendered)
-                self.assertIn(fresh.POD_CIDR,rendered)
-                self.assertIn('10.96.0.0/12',source)
-            if stage not in ('init','cni','network-test'): self.assertEqual(source,rendered)
+                self.assertIn('sentinel_service_cidr',rendered)
+                self.assertIn('sentinel_pod_cidr',rendered)
+            self.assertEqual(source,rendered)
 
     def test_reboot_waits_for_kubelet_and_worker_node_ready(self):
         # Regression: reboot module only waits for SSH; kubelet may still be
@@ -170,25 +170,26 @@ class FreshClusterTests(unittest.TestCase):
 
     def test_network_probes_accept_new_pod_cidr_and_reject_old(self):
         source=(fresh.PLAYBOOKS/fresh.STAGES['network-test']).read_text()
-        rendered=fresh.render_playbook('network-test',source)
-        patterns=re.findall(r"status[.]podIP is match\('([^']+)'\)", rendered)
-        self.assertEqual(len(patterns),2)
-        for pattern in patterns:
-            self.assertRegex('10.245.0.5',pattern)
-            self.assertRegex('10.245.255.250',pattern)
-            for foreign in ('10.244.0.5','10.78.0.30','10.112.0.10'):
-                self.assertIsNone(re.fullmatch(pattern,foreign))
-        self.assertEqual(source.count('^10[.]244[.][0-9]+[.][0-9]+$'),2)
-        self.assertNotIn('^10[.]244[.]',rendered)
+        play = yaml.safe_load(source)[0]
+        tasks = [child for task in play['tasks'] for child in task.get('block', [])]
+        probe = next(t for t in tasks if t['name'] == 'Verify diagnostic addresses belong to the selected pod network')
+        argv = probe['ansible.builtin.command']['argv']
+        self.assertIn('sentinel_pod_cidr', argv[3])
+        for network, addresses, success in (
+            (fresh.POD_CIDR, ['10.245.0.5', '10.245.255.250'], True),
+            (fresh.POD_CIDR, ['10.245.0.5', '10.244.0.5'], False),
+            ('10.201.8.0/24', ['10.201.8.1', '10.201.8.254'], True),
+            ('10.201.8.0/24', ['10.201.8.1', '10.201.9.1'], False),
+        ):
+            result = subprocess.run([sys.executable, '-c', argv[2], network, *addresses], capture_output=True)
+            self.assertEqual(result.returncode == 0, success)
 
-    def test_network_probe_source_drift_blocks_render(self):
+    def test_network_source_is_not_rewritten(self):
         source=(fresh.PLAYBOOKS/fresh.STAGES['network-test']).read_text()
-        with self.assertRaises(fresh.Blocked):
-            fresh.render_playbook('network-test',source.replace('^10[.]244[.]','^10[.]243[.]',1))
+        self.assertEqual(fresh.render_playbook('network-test', source), source)
 
-    def test_unexpected_source_layout_rejected(self):
-        for text in ('nothing','10.244.0.0/16 10.244.0.0/16'):
-            with self.assertRaises(fresh.Blocked): fresh.render_playbook('cni',text)
+    def test_unknown_stage_rejected(self):
+        with self.assertRaises(fresh.Blocked): fresh.render_playbook('unknown', '---')
 
     def flannel(self):
         return yaml.safe_dump_all([

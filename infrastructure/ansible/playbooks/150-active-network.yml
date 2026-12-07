@@ -183,9 +183,17 @@
             that:
               - sentinel_probe_by_name['probe-cp'].spec.nodeName == sentinel_cp
               - sentinel_probe_by_name['probe-worker'].spec.nodeName == sentinel_worker
-              - sentinel_probe_by_name['probe-cp'].status.podIP is match('^10[.]244[.][0-9]+[.][0-9]+$')
-              - sentinel_probe_by_name['probe-worker'].status.podIP is match('^10[.]244[.][0-9]+[.][0-9]+$')
               - sentinel_probe_by_name['probe-cp'].status.podIP != sentinel_probe_by_name['probe-worker'].status.podIP
+        - name: Verify diagnostic addresses belong to the selected pod network
+          ansible.builtin.command:
+            argv:
+              - python3
+              - -c
+              - "import ipaddress,sys; net=ipaddress.ip_network(sys.argv[1],strict=True); sys.exit(0 if all(ipaddress.ip_address(ip) in net for ip in sys.argv[2:]) else 1)"
+              - "{{ sentinel_pod_cidr | default('10.244.0.0/16') }}"
+              - "{{ sentinel_probe_by_name['probe-cp'].status.podIP }}"
+              - "{{ sentinel_probe_by_name['probe-worker'].status.podIP }}"
+          changed_when: false
         - name: Probe Kubernetes DNS from control-plane Pod
           ansible.builtin.command:
             argv: [kubectl, "--kubeconfig={{ sentinel_kubeconfig }}", -n, "{{ sentinel_netcheck_namespace }}", exec, probe-cp, --, nslookup, kubernetes.default.svc.cluster.local]

@@ -1,4 +1,6 @@
 resource "kubernetes_service_account_v1" "holmes" {
+  # The existing base release owns namespace creation; do not add a second owner.
+  depends_on = [helm_release.sentinel_vllm]
   metadata {
     name      = "sa-sentinel-holmes"
     namespace = "sentinel-ai"

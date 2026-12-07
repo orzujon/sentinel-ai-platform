@@ -52,10 +52,10 @@
       ---
       apiVersion: kubeadm.k8s.io/v1beta4
       kind: ClusterConfiguration
-      kubernetesVersion: v1.37.2
+      kubernetesVersion: {{ sentinel_kubernetes_version | default('v1.37.2') }}
       networking:
-        podSubnet: 10.244.0.0/16
-        serviceSubnet: 10.96.0.0/12
+        podSubnet: {{ sentinel_pod_cidr | default('10.244.0.0/16') }}
+        serviceSubnet: {{ sentinel_service_cidr | default('10.96.0.0/12') }}
         dnsDomain: cluster.local
       apiServer:
         certSANs:

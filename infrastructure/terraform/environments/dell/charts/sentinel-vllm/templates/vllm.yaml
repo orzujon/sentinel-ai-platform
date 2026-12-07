@@ -16,11 +16,11 @@ spec:
     spec:
       hostNetwork: true
       dnsPolicy: Default
-      runtimeClassName: nvidia
+      runtimeClassName: {{ required "runtimeClassName is required" .Values.runtimeClassName | quote }}
       automountServiceAccountToken: false
 
       nodeSelector:
-        kubernetes.io/hostname: sentinel-gpu01
+        kubernetes.io/hostname: {{ required "gpuNodeName is required" .Values.gpuNodeName | quote }}
 
       tolerations:
         - key: nvidia.com/gpu
@@ -92,7 +92,7 @@ spec:
       volumes:
         - name: model-cache
           hostPath:
-            path: /var/lib/sentinel/huggingface
+            path: {{ required "modelCachePath is required" .Values.modelCachePath | quote }}
             type: DirectoryOrCreate
         - name: shm
           emptyDir:

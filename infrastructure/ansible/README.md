@@ -4,6 +4,7 @@ Run from an Ubuntu/WSL controller with private inventory and trusted SSH keys.
 
 | Task | Entry point |
 | --- | --- |
+| New profile-based readiness and cluster verification | [sentinel.py](../config/README.md) — read-only migration route |
 | Existing lab readiness and staged setup | [Invoke-SentinelReadiness.ps1](Invoke-SentinelReadiness.ps1) |
 | Fresh Hyper-V cluster | [PowerShell orchestrator](../level1/tools/Invoke-SentinelFreshCluster.ps1) |
 | Flannel and worker reconciliation | [reconcile.py](reconcile.py) |
@@ -21,5 +22,9 @@ syntax checks, not live acceptance. `bootstrap-dell.yml` is an older partial rou
 
 `playbooks/` contains the implementation steps; `tests/` contains offline checks.
 Do not mix the Dell, existing-lab and fresh-cluster inventories.
+The new profiles distinguish managed VM guests from external cluster members:
+Dell's WSL2 GPU worker is verified as a member, but never sent the VM baseline.
+Pod/service networks are Ansible variables; the fresh runner no longer rewrites
+playbook source text. Legacy defaults preserve the current setup during migration.
 
 [Detailed reference](../../docs/archive/infrastructure/ansible/README.md) · [Home](../../README.md)

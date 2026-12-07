@@ -1,4 +1,8 @@
 name: sentinel-vllm
+# Placement is supplied by the environment root, not embedded in the template.
+gpuNodeName: ""
+runtimeClassName: ""
+modelCachePath: ""
 model: Qwen/Qwen2.5-1.5B-Instruct
 servedModelName: sentinel-llm
 port: 8080

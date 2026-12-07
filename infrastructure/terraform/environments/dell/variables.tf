@@ -30,3 +30,23 @@ variable "datadog_values" {
   description = "Complete intended non-secret Datadog chart values for Dell."
   type        = any
 }
+
+# Compatibility defaults preserve existing manually supplied tfvars during migration.
+# New private cluster profiles must supply all three values explicitly.
+variable "gpu_node_name" {
+  type        = string
+  description = "Existing GPU worker selected by the Dell private profile."
+  default     = "sentinel-gpu01"
+}
+
+variable "runtime_class_name" {
+  type        = string
+  description = "Existing externally managed NVIDIA RuntimeClass."
+  default     = "nvidia"
+}
+
+variable "model_cache_path" {
+  type        = string
+  description = "Existing GPU-node host path for model storage."
+  default     = "/var/lib/sentinel/huggingface"
+}

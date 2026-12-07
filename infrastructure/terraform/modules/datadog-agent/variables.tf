@@ -16,4 +16,13 @@ variable "chart_version" {
 variable "datadog_values" {
   description = "Non-secret Datadog chart values."
   type        = any
+  validation {
+    condition = try(
+      length(trimspace(var.datadog_values.datadog.apiKeyExistingSecret)) > 0 &&
+      !contains(keys(var.datadog_values.datadog), "apiKey") &&
+      !contains(keys(var.datadog_values.datadog), "appKey"),
+      false
+    )
+    error_message = "Use datadog.apiKeyExistingSecret; inline apiKey/appKey values are not supported."
+  }
 }

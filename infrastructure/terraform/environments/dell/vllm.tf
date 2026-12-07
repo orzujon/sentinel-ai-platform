@@ -7,6 +7,12 @@ resource "helm_release" "sentinel_vllm" {
   wait    = true
   timeout = 900
 
+  values = [yamlencode({
+    gpuNodeName      = var.gpu_node_name
+    runtimeClassName = var.runtime_class_name
+    modelCachePath   = var.model_cache_path
+  })]
+
   depends_on = [
     helm_release.nvidia_device_plugin
   ]

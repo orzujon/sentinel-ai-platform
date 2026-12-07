@@ -71,12 +71,14 @@ jobs:
       run: ansible-playbook --syntax-check infrastructure/ansible/playbooks/130-reconcile-worker.yml
     - name: Validate Stage 4.4 read-only cluster acceptance playbook
       run: ansible-playbook --syntax-check infrastructure/ansible/playbooks/140-cluster-validate.yml
+    - name: Validate profile-based cluster verification syntax
+      run: ansible-playbook --syntax-check infrastructure/ansible/playbooks/145-profile-verify.yml
     - name: Validate Stage 4.4.1 approved active networking playbook
       run: ansible-playbook --syntax-check infrastructure/ansible/playbooks/150-active-network.yml
     - name: Validate Stage 5.5 read-only worker workload and storage audit playbook
       run: ansible-playbook --syntax-check infrastructure/ansible/playbooks/160-worker-rebuild-plan.yml
     - name: Compile Python management runner
-      run: python -m py_compile infrastructure/ansible/run_readiness.py infrastructure/ansible/reconcile.py
+      run: python -m py_compile sentinel.py infrastructure/config/cluster.py infrastructure/ansible/run_readiness.py infrastructure/ansible/reconcile.py
     - name: Test exact disposable KVP five-package transaction gate
       run: python -m unittest discover -s infrastructure/level1/tests -p 'test_worker_replica_kvp_simulation.py' -v
     - name: Test matching-kernel KVP recovery simulation and fail-closed limits
@@ -118,6 +120,11 @@ jobs:
           [ref]$tokens, [ref]$errors
         )
         if ($errors.Count -gt 0) { throw "Stage 4 entrypoint has parser errors" }
+        [void][System.Management.Automation.Language.Parser]::ParseFile(
+          "$PWD/infrastructure/level1/tools/Get-SentinelProfilePlan.ps1",
+          [ref]$tokens, [ref]$errors
+        )
+        if ($errors.Count -gt 0) { throw "Profile host inspection has parser errors" }
     - name: Exercise Stage 4.2 mode and approval gates (without any VM connections)
       shell: powershell
       run: .\\infrastructure\\ansible\\tests\\Test-ModeApprovalGate.ps1

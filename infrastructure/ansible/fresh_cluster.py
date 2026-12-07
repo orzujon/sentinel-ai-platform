@@ -106,22 +106,9 @@ def build_inventory(bindings: list[dict], key: str, trust: Path) -> dict:
 
 
 def render_playbook(stage: str, source: str) -> str:
-    """Render only reviewed network literals; refuse unexpected source changes."""
-    if stage in {"init", "cni"}:
-        if source.count("10.244.0.0/16") != 1:
-            raise Blocked("Unexpected source Pod CIDR occurrences")
-        source = source.replace("10.244.0.0/16", POD_CIDR)
-    if stage == "init":
-        if source.count("10.96.0.0/12") != 1:
-            raise Blocked("Unexpected source Service CIDR occurrences")
-        source = source.replace("10.96.0.0/12", SERVICE_CIDR)
-    if stage == "network-test":
-        old_pattern = '^10[.]244[.][0-9]+[.][0-9]+$'
-        network = ipaddress.ip_network(POD_CIDR)
-        if network.version != 4 or network.prefixlen != 16 or source.count(old_pattern) != 2:
-            raise Blocked("Unexpected active-network Pod CIDR assertions")
-        prefix = '[.]'.join(str(network.network_address).split('.')[:2])
-        source = source.replace(old_pattern, '^' + prefix + '[.][0-9]+[.][0-9]+$')
+    """Retained compatibility hook: environment values are now Ansible variables."""
+    if stage not in STAGES:
+        raise Blocked('Unknown cluster stage')
     return source
 
 
@@ -212,6 +199,8 @@ def main() -> int:
         inventory = run / "inventory.json"
         inventory.write_text(json.dumps(build_inventory(bindings, args.key, trust)), encoding="utf-8")
         variables = {
+            "sentinel_pod_cidr": POD_CIDR,
+            "sentinel_service_cidr": SERVICE_CIDR,
             "sentinel_fresh_stage": args.stage,
             "sentinel_apply_approved": args.stage == "baseline",
             "sentinel_containerd_version": "2.2.2-0ubuntu1.2",

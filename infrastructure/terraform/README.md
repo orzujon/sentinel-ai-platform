@@ -21,6 +21,13 @@ terraform "-chdir=$root" validate
 
 ## Plan against your existing cluster
 
+Once the private cluster profiles have been populated and verified, use
+[`sentinel.py terraform-plan`](../config/README.md). It checks the existing state
+lineage, live cluster identity and Dell RuntimeClass before planning; no apply or
+state migration is exposed. The separate roots continue to use separate state.
+
+Until that cutover, the existing manual route remains:
+
 Use that environment's **existing** private inputs and state. The local workspace
 `START-HERE.md` lists their machine paths. Do not create a replacement empty state.
 
@@ -38,9 +45,16 @@ Review the plan before applying. Advanced vLLM is defined but was absent from
 inspected state, so a Dell plan may propose creating it. State and resource
 addresses are unchanged by this source cleanup.
 
+Dell's GPU node, RuntimeClass and model-cache path now come from variables shared
+by NVIDIA and vLLM. Compatibility defaults preserve existing manual tfvars; new
+profiles must set them explicitly. Helm may still report a values update, so
+equivalent placement does not guarantee an empty plan.
+
 Datadog needs an existing API-key Secret. Dell needs the GPU driver/runtime and
 [NVIDIA RuntimeClass](prerequisites/nvidia-runtimeclass.yaml). This is existing-lab
 configuration, not a validated empty-cluster installer. Keep tfvars, kubeconfigs,
 state and credentials out of Git.
+The RuntimeClass manifest is an existing-lab example; its external owner must keep
+the name and scheduling compatible with the private profile. It is not auto-applied.
 
 [Import and prerequisite details](../../docs/archive/infrastructure/terraform/README.md) · [Home](../../README.md)

@@ -8,13 +8,13 @@ resource "helm_release" "nvidia_device_plugin" {
 
   values = [
     yamlencode({
-      runtimeClassName   = "nvidia"
+      runtimeClassName   = var.runtime_class_name
       failOnInitError    = true
       deviceListStrategy = "envvar"
       migStrategy        = "none"
 
       nodeSelector = {
-        "kubernetes.io/hostname" = "sentinel-gpu01"
+        "kubernetes.io/hostname" = var.gpu_node_name
       }
 
       tolerations = [

@@ -7,6 +7,7 @@ Ansible-managed Kubernetes, and Terraform-managed monitoring and GPU services.â€
 
 | Explain | Show |
 | --- | --- |
+| One private profile per cluster; checks before cutover | [Configuration entry point](../infrastructure/config/README.md) |
 | Provision Ubuntu guests and configure Kubernetes | [Hyper-V](../infrastructure/level1/README.md) Â· [Ansible](../infrastructure/ansible/README.md) |
 | Separate Windows/Dell environments and private state | [Terraform](../infrastructure/terraform/README.md) |
 | Run models on the GPU | [NVIDIA plugin](../infrastructure/terraform/environments/dell/nvidia.tf) Â· [vLLM](../infrastructure/terraform/environments/dell/vllm.tf) |
@@ -15,6 +16,9 @@ Ansible-managed Kubernetes, and Terraform-managed monitoring and GPU services.â€
 
 PowerShell owns host provisioning; Ansible owns guest configuration and cluster
 bootstrap; Terraform owns cluster services. State and credentials stay private.
+Dell's VMware VMs are currently created manually. Its WSL2 GPU worker belongs to
+the Dell cluster but is excluded from VM guest preparation. The new private-profile
+entry point supports checks and plans; deployment cutover is still pending.
 
 Distinguish configuration from proof: advanced vLLM was absent from inspected
 state, Dell bootstrap needs live acceptance, and Guardian is an offline demo.
