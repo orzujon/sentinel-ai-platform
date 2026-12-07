@@ -97,12 +97,15 @@ function Get-SentinelFreshClusterIdentity {
     $payload = ConvertFrom-SentinelKvpXml -Items @($exchange[0].GuestExchangeItems)
     $entry = [pscustomobject]@{node=$name;ip=$ip;vmId=[string]$id;nonce=[string]$manifest.nonce}
     $evidence = Assert-SentinelKvpIdentity -ExpectedNode $nodeSpec -ManifestEntry $entry -ActualVMId ([string]$vm.Id) -GuestData $payload
-    $scanner = (Get-Command ssh-keyscan.exe -ErrorAction Stop).Source
+    # Use Git's OpenSSH: the Windows bundled scanner may not support guest KEX.
+    $gitExe = @(Get-Command git.exe -CommandType Application -ErrorAction Stop)[0].Source
+    $scanner = Join-Path (Split-Path (Split-Path $gitExe -Parent) -Parent) 'usr\bin\ssh-keyscan.exe'
     if (-not (Test-Path -LiteralPath $scanner -PathType Leaf)) {
         throw 'BLOCKED: expected non-trusting Git for Windows SSH scanner unavailable'
     }
-    $scan = @(& $scanner -T 5 -t ed25519 $ip 2>$null)
-    if ($LASTEXITCODE -ne 0) { throw 'BLOCKED: network SSH key observation unavailable' }
+    $scanResult = Invoke-SentinelNativeProbe -FilePath $scanner -Arguments @('-T','5','-t','ed25519',$ip)
+    if ($scanResult.ExitCode -ne 0) { throw 'BLOCKED: network SSH key observation unavailable' }
+    $scan = @($scanResult.Output)
     # Reject a second or changed key rather than trusting a mixed answer.
     $candidates = @($scan | Where-Object { $_ -cmatch ('^' + [regex]::Escape($ip) + ' ssh-ed25519 ') })
     if ($candidates.Count -ne 1 -or $candidates[0] -cne ($ip + ' ' + [string]$evidence.publicKey)) {
@@ -117,7 +120,7 @@ function Assert-PinnedSSH {
     if ((Get-SentinelTrustStoreState -ExpectedIP $ip -Path $trustedFile -ExpectedLine $Evidence.line) -cne 'MATCH') {
         throw 'BLOCKED: dedicated trusted_known_hosts not registered or fingerprint changed'
     }
-    $ssh = (Get-Command ssh.exe -ErrorAction Stop).Source
+    $ssh = @(Get-Command ssh.exe -CommandType Application -ErrorAction Stop)[0].Source
     $private = $profile.spec.provisioning.windowsPrivateKeyPath
     if (-not (Test-Path -LiteralPath $ssh -PathType Leaf) -or
         -not (Test-Path -LiteralPath $private -PathType Leaf)) {
@@ -136,8 +139,9 @@ function Assert-PinnedSSH {
         '-o','GlobalKnownHostsFile=/dev/null',
         ($profile.spec.ssh.user+'@'+$ip),'hostname'
     )
-    $answer = @(& $ssh @sshArgs)
-    if ($LASTEXITCODE -ne 0 -or $answer.Count -ne 1 -or $answer[0].Trim() -cne $name) {
+    $sshResult = Invoke-SentinelNativeProbe -FilePath $ssh -Arguments $sshArgs
+    $answer = @($sshResult.Output)
+    if ($sshResult.ExitCode -ne 0 -or $answer.Count -ne 1 -or $answer[0].Trim() -cne $name) {
         throw 'BLOCKED: strict SSH with KVP-pinned host key failed'
     }
     if ((Get-SentinelTrustStoreState -ExpectedIP $ip -Path $trustedFile -ExpectedLine $Evidence.line) -cne 'MATCH') {
