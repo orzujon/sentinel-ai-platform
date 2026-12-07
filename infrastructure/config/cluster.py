@@ -25,7 +25,7 @@ NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
 VERSION = re.compile(r"v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?")
 PACKAGE = re.compile(r"[0-9][A-Za-z0-9.+:~-]{0,79}")
 TF_REQUIRED = {"kubeconfig_path", "kube_context", "release_name", "namespace", "chart_version", "datadog_values"}
-TF_OPTIONAL = {"gpu_node_name", "runtime_class_name", "model_cache_path"}
+TF_OPTIONAL = {"gpu_node_name", "runtime_class_name", "model_cache_path", "enable_advanced_vllm"}
 
 
 def _text(value, label, pattern=None):
@@ -134,15 +134,36 @@ def validate_profile(document: dict) -> dict:
                 macs.add(mac)
     if controls != 1:
         raise ConfigError("Exactly one control plane is currently supported")
-    ssh = require_keys(spec["ssh"], ("user", "privateKeyPath", "knownHostsPath", "requireCloudInit", "requirePasswordlessSudo"), ('becomeExe',), label="ssh")
+    ssh = require_keys(spec["ssh"], ("user", "knownHostsPath", "requireCloudInit", "requirePasswordlessSudo"),
+                       ("becomeExe", "authentication", "privateKeyPath", "publicKeyPath", "agentSocket",
+                        "credentialPlaybookPath", "credentialPlaybookSHA256"), label="ssh")
+    credential_fields = {"credentialPlaybookPath", "credentialPlaybookSHA256"}
+    if credential_fields.intersection(ssh):
+        if not credential_fields.issubset(ssh):
+            raise ConfigError("Credential preparation requires both a playbook path and its SHA256")
+        _path(ssh["credentialPlaybookPath"], "credential playbook reference", posix=True)
+        _text(ssh["credentialPlaybookSHA256"], "credential playbook SHA256", r"[a-f0-9]{64}")
+    authentication = ssh.get("authentication", "file")
+    if authentication not in ("file", "agent"):
+        raise ConfigError("SSH authentication must be file or agent")
+    if authentication == "agent":
+        if "privateKeyPath" in ssh or not {"publicKeyPath", "agentSocket"}.issubset(ssh):
+            raise ConfigError("Agent authentication requires publicKeyPath and agentSocket, without privateKeyPath")
+        identity_path = _path(ssh["publicKeyPath"], "SSH public identity reference", posix=True)
+        _path(ssh["agentSocket"], "SSH agent socket", posix=True)
+        if ssh["agentSocket"] in (identity_path, ssh["knownHostsPath"]):
+            raise ConfigError("SSH agent socket must differ from identity and trust files")
+    else:
+        if "privateKeyPath" not in ssh or "publicKeyPath" in ssh or "agentSocket" in ssh:
+            raise ConfigError("File authentication requires privateKeyPath and cannot include agent settings")
+        identity_path = _path(ssh["privateKeyPath"], "SSH key reference", posix=True)
     if 'becomeExe' in ssh:
         _path(ssh['becomeExe'], 'sudo executable', posix=True)
         if not re.fullmatch(r'/[A-Za-z0-9_./-]+', ssh['becomeExe']):
             raise ConfigError('Sudo executable must be a single absolute path')
     _text(ssh["user"], "SSH user", r"[a-z_][a-z0-9_-]{0,31}")
-    _path(ssh["privateKeyPath"], "SSH key reference", posix=True)
     _path(ssh["knownHostsPath"], "SSH trust reference", posix=True)
-    if ssh["privateKeyPath"] == ssh["knownHostsPath"]:
+    if identity_path == ssh["knownHostsPath"]:
         raise ConfigError("SSH key and trust store references must differ")
     for key in ("requireCloudInit", "requirePasswordlessSudo"):
         if type(ssh[key]) is not bool:
@@ -172,7 +193,9 @@ def validate_profile(document: dict) -> dict:
             raise ConfigError("Hyper-V nodes require explicit management and private MACs")
         if host["managementSwitch"] == host["privateSwitch"]:
             raise ConfigError("Hyper-V management/private switches must differ")
-    tf = require_keys(spec["terraform"], ("root", "statePath", "stateLineage", "clusterUID", "inputs"), label="terraform")
+    tf = require_keys(spec["terraform"], ("root", "statePath", "stateLineage", "clusterUID", "inputs"), ("verificationContext",), label="terraform")
+    if "verificationContext" in tf:
+        _text(tf["verificationContext"], "verification context", r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}")
     for key in ('stateLineage', 'clusterUID'):
         _text(tf[key], key, r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}')
     if tf["root"] != {"hyperv": "windows", "dell": "dell"}[environment]:
@@ -182,7 +205,9 @@ def validate_profile(document: dict) -> dict:
         raise ConfigError("Terraform state must name an existing .tfstate file")
     inputs = require_keys(tf["inputs"], TF_REQUIRED, TF_OPTIONAL if environment == "dell" else (), "Terraform inputs")
     if environment == 'dell' and not TF_OPTIONAL.issubset(inputs):
-        raise ConfigError('Dell profiles must explicitly supply GPU placement, RuntimeClass and model cache')
+        raise ConfigError('Dell profiles must explicitly supply GPU placement, RuntimeClass, model cache and advanced vLLM selection')
+    if environment == 'dell' and type(inputs['enable_advanced_vllm']) is not bool:
+        raise ConfigError('enable_advanced_vllm must be a boolean')
     _path(inputs["kubeconfig_path"], "kubeconfig reference")
     _text(inputs["kube_context"], "kubeconfig context", r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}")
     for key in ("release_name", "namespace"):
@@ -245,13 +270,17 @@ def render_inventory(profile):
     profile = validate_profile(profile)
     spec, groups = profile["spec"], {"control-plane": {}, "worker": {}}
     ssh = spec["ssh"]
-    args = shlex.join(["-F", "none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + ssh["knownHostsPath"], "-o", "GlobalKnownHostsFile=/dev/null", "-o", "UpdateHostKeys=no", "-o", "BatchMode=yes", "-o", "PasswordAuthentication=no", "-o", "IdentitiesOnly=yes", "-o", "ForwardAgent=no"])
+    agent_mode = ssh.get("authentication", "file") == "agent"
+    identity_path = ssh["publicKeyPath"] if agent_mode else ssh["privateKeyPath"]
+    agent = ssh["agentSocket"] if agent_mode else "none"
+    args = shlex.join(["-F", "none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + ssh["knownHostsPath"], "-o", "GlobalKnownHostsFile=/dev/null", "-o", "UpdateHostKeys=no", "-o", "BatchMode=yes", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "PreferredAuthentications=publickey", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=" + agent, "-o", "ForwardAgent=no"])
     for node in spec["nodes"]:
         if node['guestManagement'] == 'external':
             continue
         groups[node["role"]][node["name"]] = {
             "ansible_host": node["ip"], "ansible_user": ssh["user"],
-            "ansible_ssh_private_key_file": ssh["privateKeyPath"],
+            # OpenSSH permits a public IdentityFile to select its matching agent key.
+            "ansible_ssh_private_key_file": identity_path,
             "ansible_ssh_common_args": args, "ansible_connection": "ssh",
             "sentinel_expected_hostname": node["name"],
         }

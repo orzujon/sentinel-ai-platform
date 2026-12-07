@@ -5,6 +5,10 @@ release_name    = "datadog"
 namespace       = "datadog"
 chart_version   = "3.274.0"
 
+# Choose after checking the live release and Terraform state; false is illustrative.
+# Set true to retain or enable it. False proposes removal if it is already managed.
+enable_advanced_vllm = false
+
 # Create this Kubernetes Secret manually before the first Terraform apply.
 # It must contain the key `api-key`; keep the key value in KeePass, not here.
 datadog_values = {

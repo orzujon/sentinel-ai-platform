@@ -50,3 +50,9 @@ variable "model_cache_path" {
   description = "Existing GPU-node host path for model storage."
   default     = "/var/lib/sentinel/huggingface"
 }
+
+variable "enable_advanced_vllm" {
+  type        = bool
+  description = "Manage the advanced vLLM release. Keep false when preserving an environment where it is absent."
+  default     = true
+}

@@ -16,6 +16,79 @@ def profile(name='dell'):
     return yaml.safe_load((ROOT/'fixtures'/f'{name}.example.yaml').read_text())
 
 class ClusterContract(unittest.TestCase):
+    def agent_profile(self):
+        p = profile()
+        ssh = p['spec']['ssh']
+        ssh.pop('privateKeyPath')
+        ssh.update(authentication='agent', publicKeyPath='/home/example/.ssh/dell.pub',
+                   agentSocket='/home/example/.ssh/agent.sock')
+        return p
+
+    def test_legacy_file_identity_remains_supported_and_disables_ambient_agent(self):
+        p = profile()
+        hosts = cluster.render_inventory(p)['all']['children']['sentinel_sandbox']['children']['sentinel_control_plane']['hosts']
+        self.assertEqual(hosts['example-cp']['ansible_ssh_private_key_file'], p['spec']['ssh']['privateKeyPath'])
+        self.assertIn('IdentityAgent=none', hosts['example-cp']['ansible_ssh_common_args'])
+
+    def test_agent_identity_is_public_selector_with_explicit_socket_and_strict_trust(self):
+        p = self.agent_profile()
+        hosts = cluster.render_inventory(p)['all']['children']['sentinel_sandbox']['children']['sentinel_control_plane']['hosts']
+        host = hosts['example-cp']
+        self.assertEqual(host['ansible_ssh_private_key_file'], p['spec']['ssh']['publicKeyPath'])
+        args = host['ansible_ssh_common_args']
+        for expected in ('IdentityAgent=/home/example/.ssh/agent.sock', 'IdentitiesOnly=yes',
+                         'StrictHostKeyChecking=yes', 'ForwardAgent=no', 'PasswordAuthentication=no'):
+            self.assertIn(expected, args)
+        self.assertNotIn('privateKeyPath', p['spec']['ssh'])
+
+    def test_agent_requires_public_key_and_socket_without_private_key(self):
+        for missing in ('publicKeyPath', 'agentSocket'):
+            p = self.agent_profile()
+            p['spec']['ssh'].pop(missing)
+            with self.assertRaises(cluster.ConfigError): cluster.validate_profile(p)
+        p = self.agent_profile()
+        p['spec']['ssh']['privateKeyPath'] = '/home/example/.ssh/private'
+        with self.assertRaises(cluster.ConfigError): cluster.validate_profile(p)
+
+    def test_agent_socket_must_be_absolute_and_distinct(self):
+        for socket in ('relative.sock', '/home/example/.ssh/dell.pub', '/home/example/.ssh/known_hosts'):
+            p = self.agent_profile()
+            p['spec']['ssh']['agentSocket'] = socket
+            with self.assertRaises(cluster.ConfigError): cluster.validate_profile(p)
+
+    def test_file_mode_rejects_agent_settings_and_unknown_mode(self):
+        for field, value in (('agentSocket', '/home/example/.ssh/agent.sock'),
+                             ('publicKeyPath', '/home/example/.ssh/dell.pub'), ('authentication', 'automatic')):
+            p = profile()
+            p['spec']['ssh'][field] = value
+            with self.assertRaises(cluster.ConfigError): cluster.validate_profile(p)
+
+    def test_credential_helper_requires_an_absolute_path_and_digest_together(self):
+        p = profile()
+        p['spec']['ssh'].update(credentialPlaybookPath='/home/example/private/credentials.yml', credentialPlaybookSHA256='a' * 64)
+        self.assertEqual(cluster.validate_profile(p), p)
+        for missing in ('credentialPlaybookPath', 'credentialPlaybookSHA256'):
+            incomplete = copy.deepcopy(p)
+            incomplete['spec']['ssh'].pop(missing)
+            with self.assertRaises(cluster.ConfigError): cluster.validate_profile(incomplete)
+        for field, value in (('credentialPlaybookPath', 'relative.yml'), ('credentialPlaybookSHA256', 'not-a-digest')):
+            invalid = copy.deepcopy(p)
+            invalid['spec']['ssh'][field] = value
+            with self.assertRaises(cluster.ConfigError): cluster.validate_profile(invalid)
+
+    def test_dell_advanced_vllm_choice_is_explicit_and_boolean(self):
+        for value in (None, 'false', 0, 1):
+            p = profile()
+            p['spec']['terraform']['inputs']['enable_advanced_vllm'] = value
+            with self.assertRaises(cluster.ConfigError): cluster.validate_profile(p)
+        p = profile()
+        del p['spec']['terraform']['inputs']['enable_advanced_vllm']
+        with self.assertRaises(cluster.ConfigError): cluster.validate_profile(p)
+        for enabled in (True, False):
+            p = profile()
+            p['spec']['terraform']['inputs']['enable_advanced_vllm'] = enabled
+            self.assertEqual(cluster.validate_profile(p), p)
+
     def test_two_profiles_have_distinct_inventory_and_state(self):
         h,d=map(cluster.validate_profile,(profile('hyperv'),profile()))
         self.assertNotEqual(h['spec']['terraform']['statePath'],d['spec']['terraform']['statePath'])

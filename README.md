@@ -15,16 +15,17 @@ guests; Dell's VMware guests are currently created manually. Dell also has a
 WSL2 GPU worker. Ansible configures Ubuntu/Kubernetes; Terraform manages cluster
 services, including Holmes for investigation and vLLM for model serving.
 
-The new configuration entry point reads a pinned private profile and supports
-checks and plans only. Private profiles still need live verification before
-replacing the existing deployment routes. VMware VM creation is not automated yet.
+Use `sentinel.py` with a committed private profile for existing-cluster readiness,
+verification, generated Ansible/Terraform inputs and Terraform plans. Hyper-V and
+Dell profiles have passed live checks. VM provisioning remains a separate route;
+VMware VM creation is not automated.
 
 **Checks:** GitHub Actions has one manual workflow in this branch: **Check Sentinel**.
 Choose infrastructure, Terraform or all. Nothing runs on push, pull request
 or a schedule. Checks do not deploy or change the lab.
 
-**Status:** lab project; AI output needs human review. Advanced vLLM is defined
-but was absent from inspected state. Guardian is an offline demonstration.
+**Status:** lab project; AI output needs human review. Both vLLM releases are
+deployed on Dell. Guardian is an offline demonstration.
 Keep private inputs, credentials and Terraform state outside Git.
 
 [Historical evidence and technical references](docs/archive)

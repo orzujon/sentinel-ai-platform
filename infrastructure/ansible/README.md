@@ -4,13 +4,14 @@ Run from an Ubuntu/WSL controller with private inventory and trusted SSH keys.
 
 | Task | Entry point |
 | --- | --- |
-| New profile-based readiness and cluster verification | [sentinel.py](../config/README.md) — read-only migration route |
+| Existing-cluster readiness and verification | [sentinel.py](../config/README.md) — private profiles |
 | Existing lab readiness and staged setup | [Invoke-SentinelReadiness.ps1](Invoke-SentinelReadiness.ps1) |
 | Fresh Hyper-V cluster | [PowerShell orchestrator](../level1/tools/Invoke-SentinelFreshCluster.ps1) |
 | Flannel and worker reconciliation | [reconcile.py](reconcile.py) |
-| Dell VMware bootstrap candidate | [bootstrap-dell-candidate.yml](bootstrap-dell-candidate.yml) |
+| Earlier Dell fresh-build candidate | [bootstrap-dell-candidate.yml](bootstrap-dell-candidate.yml) — not the current three-node operations route |
 
-From the repository root in PowerShell:
+For current clusters, follow the [private-profile commands](../config/README.md).
+The older isolated-lab route remains available from PowerShell:
 
 ```powershell
 .\infrastructure\ansible\Invoke-SentinelReadiness.ps1 -ConfigRepo 'C:\path\to\private-config'
