@@ -45,12 +45,12 @@ $kube=Get-SentinelKubernetesVerificationTarget $profile
 $expected=@($profile.spec.nodes)
 $deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
 do {
-    $uid=@(& kubectl "--kubeconfig=$($kube.Kubeconfig)" "--context=$($kube.Context)" --request-timeout=10s get namespace kube-system -o 'jsonpath={.metadata.uid}' 2>$null)
-    if ($LASTEXITCODE -eq 0) {
-        if (($uid -join '').Trim() -cne $profile.spec.terraform.clusterUID) { throw 'BLOCKED: kubeconfig context reaches a different cluster UID' }
-        $raw=@(& kubectl "--kubeconfig=$($kube.Kubeconfig)" "--context=$($kube.Context)" --request-timeout=10s get nodes -o json 2>$null)
-        if ($LASTEXITCODE -eq 0) {
-            $nodes=(($raw -join "`n") | ConvertFrom-Json).items
+    $uid=Invoke-SentinelNativeProbe -FilePath kubectl -Arguments @("--kubeconfig=$($kube.Kubeconfig)", "--context=$($kube.Context)", '--request-timeout=10s', 'get', 'namespace', 'kube-system', '-o', 'jsonpath={.metadata.uid}')
+    if ($uid.ExitCode -eq 0) {
+        if (($uid.Output -join '').Trim() -cne $profile.spec.terraform.clusterUID) { throw 'BLOCKED: kubeconfig context reaches a different cluster UID' }
+        $raw=Invoke-SentinelNativeProbe -FilePath kubectl -Arguments @("--kubeconfig=$($kube.Kubeconfig)", "--context=$($kube.Context)", '--request-timeout=10s', 'get', 'nodes', '-o', 'json')
+        if ($raw.ExitCode -eq 0) {
+            $nodes=(($raw.Output -join "`n") | ConvertFrom-Json).items
             $ready=@($expected | Where-Object {
                 $wanted=$_
                 $actual=@($nodes | Where-Object { $_.metadata.name -ceq $wanted.name })

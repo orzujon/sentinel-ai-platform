@@ -24,4 +24,18 @@ function Get-SentinelKubernetesVerificationTarget {
     if ([string]::IsNullOrWhiteSpace($context)) { throw 'BLOCKED: explicit verification context required' }
     [pscustomobject]@{ Kubeconfig=$tf.inputs.kubeconfig_path; Context=$context; ClusterUID=$tf.clusterUID }
 }
-Export-ModuleMember -Function Read-SentinelHyperVProfile, Get-SentinelKubernetesVerificationTarget
+function Invoke-SentinelNativeProbe {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$Arguments)
+    # Resolve before relaxing error handling: a missing executable is not a boot delay.
+    $command = Get-Command $FilePath -CommandType Application -ErrorAction Stop
+    # Windows PowerShell 5.1 promotes native stderr to errors even with 2>$null.
+    # These preferences are function-local; identity checks remain terminating.
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    $stdout = @(& $command.Source @Arguments 2>$null)
+    $exitCode = $LASTEXITCODE
+    [pscustomobject]@{ ExitCode=$exitCode; Output=$stdout }
+}
+Export-ModuleMember -Function Read-SentinelHyperVProfile, Get-SentinelKubernetesVerificationTarget, Invoke-SentinelNativeProbe
