@@ -1,0 +1,64 @@
+---
+# Profile-driven read-only verification, including externally managed GPU members.
+- name: Verify the selected existing cluster
+  hosts: sentinel_control_plane
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Require a complete selected profile
+      ansible.builtin.assert:
+        that:
+          - sentinel_cluster in ['hyperv', 'dell']
+          - groups['sentinel_control_plane'] | length == 1
+          - sentinel_expected_nodes | length >= 2
+          - sentinel_expected_node_ips | length == sentinel_expected_nodes | length
+          - sentinel_cluster_uid is defined
+    - name: Read cluster identity
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig=/etc/kubernetes/admin.conf, get, namespace, kube-system, -o, json]
+      changed_when: false
+      register: identity
+    - name: Require selected cluster identity before further checks
+      ansible.builtin.assert:
+        that:
+          - (identity.stdout | from_json).metadata.uid == sentinel_cluster_uid
+    - name: Read API readiness
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig=/etc/kubernetes/admin.conf, get, --raw=/readyz]
+      changed_when: false
+      register: api
+    - name: Read cluster nodes
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig=/etc/kubernetes/admin.conf, get, nodes, -o, json]
+      changed_when: false
+      register: nodes
+    - name: Require exact expected membership
+      ansible.builtin.assert:
+        that:
+          - api.stdout | trim == 'ok'
+          - ((nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | sort | list) == (sentinel_expected_nodes | sort)
+    - name: Require every node Ready with the expected address and version
+      ansible.builtin.assert:
+        that:
+          - item.status.nodeInfo.kubeletVersion == sentinel_kubernetes_version
+          - "'True' in (item.status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list)"
+          - "sentinel_expected_node_ips[item.metadata.name] in (item.status.addresses | selectattr('type', 'equalto', 'InternalIP') | map(attribute='address') | list)"
+      loop: "{{ (nodes.stdout | from_json)['items'] }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+    - name: Read kubeadm network configuration
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig=/etc/kubernetes/admin.conf, -n, kube-system, get, configmap, kubeadm-config, -o, json]
+      changed_when: false
+      register: kubeadm
+    - name: Require the expected cluster networks
+      vars:
+        config: "{{ (kubeadm.stdout | from_json).data.ClusterConfiguration | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - config.networking.podSubnet == sentinel_pod_cidr
+          - config.networking.serviceSubnet == sentinel_service_cidr
+    - name: Report bounded verification result
+      ansible.builtin.debug:
+        msg: "PROFILE_VERIFY_PASS: identity, membership, Ready, addresses, versions and kubeadm networks match; no traffic tests or changes performed"

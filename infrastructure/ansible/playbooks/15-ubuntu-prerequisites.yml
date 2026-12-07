@@ -1,0 +1,14 @@
+---
+- name: Install Ubuntu prerequisites on the cluster nodes
+  hosts: sentinel_sandbox
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - name: Ensure the packages listed in the inventory are installed
+      become: true
+      ansible.builtin.apt:
+        name: "{{ sentinel_prerequisite_packages }}"
+        state: present
+        update_cache: false

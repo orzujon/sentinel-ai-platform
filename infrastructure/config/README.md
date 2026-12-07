@@ -1,92 +1,49 @@
-# Sentinel read-only configuration planner
+# Private cluster configuration
 
-**Experimental, read-only implementation. Does not replace `infrastructure/level1/sentinel.ps1`.**
+Start at [`sentinel.py`](../../sentinel.py). It reads one named cluster from one
+explicit commit of the private `orzujon/sentinel-environment-config` repository.
+It can validate, render inputs, check existing machines, or run a Terraform plan.
+It cannot deploy, create VMs, import resources, reset nodes or migrate Terraform state.
 
-The public platform repo contains the loader and policy enforcement; the separate **private** `example-org/example-private-config` repo supplies environment YAML. Secrets are **not** fetched, and image approval is **not** implemented.
+| Cluster profile in the private repo | Infrastructure |
+| --- | --- |
+| `environments/hyperv.yaml` | Hyper-V guests; Terraform `windows` root |
+| `environments/dell.yaml` | Manually created VMware guests and external GPU worker; Terraform `dell` root |
 
-## Dependencies
+Each profile holds node addresses, networks, versions, SSH references, kubeconfig
+context, existing state path/lineage, cluster identity and non-secret Helm values.
+Credentials stay in their existing secret stores. An external GPU node participates
+in cluster verification but is excluded from Ansible guest preparation.
 
-Python 3.10+ and PyYAML. Install only into a virtual environment:
+**Migration status:** these profiles still need to be populated and verified in
+the private repo. Its existing `lab.yaml` is the older contract, not an alias for
+either new profile. The fixtures here are synthetic examples, never lab defaults.
+Existing provisioning routes remain available until the new inputs pass live checks.
 
-```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install "PyYAML==6.0.3"
-```
-
-## Offline demonstration using a synthetic fixture
-
-```powershell
-.\.venv\Scripts\python.exe infrastructure\config\plan.py --config-file infrastructure\config\fixtures\lab.example.yaml --environment lab
-.\.venv\Scripts\python.exe -m unittest discover -s infrastructure\config\tests -p "test_*.py" -v
-```
-
-## Inspect the private configuration repository at an immutable commit
-
-```powershell
-git clone --no-checkout git@github.com:example-org/example-private-config.git C:\ExampleLab\config-readonly
-$revision = (git -C C:\ExampleLab\config-readonly rev-parse HEAD)
-.\.venv\Scripts\python.exe infrastructure\config\plan.py --config-repo C:\ExampleLab\config-readonly --revision $revision --environment lab
-```
-
-Use an appropriately restricted, read-only credential on a dedicated runner in future. The current command reads an **existing local clone** via `git show` and does not perform a pull, download, checkout, apply, or secret resolution. The operator controls when the clone is refreshed. Only the explicitly pinned full commit is read.
-
-This demonstration accepts the approved GitHub origin URL, but **does not verify signed Git commits or provenance**, host capacities, image signatures or catalog membership. It is not a deployment authorisation. The output's `planSha256` is a deterministic summary fingerprint, **not** a signature or deployable approval token.
-
-See `docs/architecture/adr-0001-config-and-secrets.md` in this branch for the architecture decision.
-
-## Experimental independent image-catalog inspection
-
-The image catalog checker is **offline and non-destructive**. It checks that a
-catalog file matches a SHA256 digest provided **separately** from private YAML,
-that the requested image ID has an `approved` catalog entry, and that the
-digest, version and upstream identity agree. It does **not** validate an
-upstream OpenPGP signature or prove who approved the catalog. Thus even a
-metadata match prints `deploymentPermitted: false` and
-`artifactSignatureVerified: false`.
-
-The public `fixtures/catalog.example.json` deliberately contains a
-**candidate without a digest**, so using it as an approved catalog fails
-closed. Never copy a synthetic digest from tests into an operational catalog.
-
-An operator can inspect the candidate rejection offline:
+Install Python 3.10+ and `pip install -r infrastructure/config/requirements.txt`
+in a virtual environment. Then, from the repository root:
 
 ```powershell
-$catalog = "infrastructure\config\fixtures\catalog.example.json"
-$catalogPin = (Get-FileHash $catalog -Algorithm SHA256).Hash.ToLowerInvariant()
-.\.venv\Scripts\python.exe infrastructure\config\plan.py `
-  --config-file infrastructure\config\fixtures\lab.example.yaml `
-  --environment lab --catalog-file $catalog --catalog-sha256 $catalogPin
-# Expected BLOCKED: candidate is not approved
+$revision = '<full reviewed private-config commit SHA>'
+python sentinel.py validate --config-repo C:/Private/config --revision $revision --environment dell
+python sentinel.py render --config-repo C:/Private/config --revision $revision --environment dell --output C:/Private/new-bundle
 ```
 
-A production catalog approval system is a **later** milestone: signed source
-evidence, reviewer identity attestation, a separate protected catalog revision,
-immutable artifacts, and revocation handling must be implemented before
-provisioning may trust the catalog. Hashing the file locally in this demonstration
-**does not by itself constitute approval**. A moving catalog from the private
-environment configuration repository is not an independent approval source.
+| Action | Result |
+| --- | --- |
+| `validate` | Check the selected committed profile without connecting to a cluster |
+| `render` | Write inventory, Ansible variables, Terraform inputs and a hash record into a new private directory |
+| `readiness` / `verify` | Run read-only guest checks from Linux/WSL with existing trusted SSH keys; verify also checks cluster identity, members and networks |
+| `hyperv-plan` | Inspect named VMs and switches on Windows; presence is not proof of ownership |
+| `terraform-plan` | Require matching existing state, live cluster identity and Dell GPU RuntimeClass before planning |
 
-The plan fingerprint now includes catalog pin and resolved image digest if a
-catalog is supplied. No new VM creation command or privileged runner is added.
+Every action except `validate` requires a new `--output` directory outside this
+checkout. Use controller-native paths in the profile; paths are not silently
+translated between Windows and WSL. Guest checks optionally accept `--ask-become-pass`.
+Terraform uses the default workspace only and rejects ambient variable overrides.
 
-## First real image — verified candidate (not approved)
+For an offline example: `python infrastructure/config/cluster.py --config-file infrastructure/config/fixtures/dell.example.yaml --environment dell`.
+The older `plan.py`, image catalog and `lab.example.yaml` support the existing
+Hyper-V route; they do not grant deployment approval.
 
-`infrastructure/image-catalog/candidates/ubuntu-26.04-20261016.json`
-records the **operator-reported** local integrity, Canonical `gpgv` signature
-and signed manifest comparison results for Ubuntu release build `20261016`.
-The observed artifact SHA256 is
-`5645d0318ad21f643ebb1ac4567514620e9893380b07b0201fda163baa5b7eb5`.
-The reported signing key fingerprint is
-`D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81`.
-
-This evidence is **not a machine-generated signed attestation**. The public
-record deliberately omits local paths, raw signed manifests, credentials
-and machine identities. It has `state: candidate` and
-`deploymentPermitted: false`. The separate catalog example is still an
-unapproved fixture. No production catalog approval has been minted.
-
-**Next security gate:** capture a reproducible verification report that
-rechecks the actual artifact against the signed manifest with a trusted
-signing key; pin a reviewed catalog revision independently of private YAML;
-record an explicit approver decision and revocation policy. Only a future,
-separately reviewed provisioning integration may consume that approval.
+[Home](../../README.md)

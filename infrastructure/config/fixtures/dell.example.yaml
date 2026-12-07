@@ -1,0 +1,59 @@
+# Synthetic example only. Digest/identities are placeholders, not deployment approval.
+apiVersion: infra.sentinel.dev/v1beta1
+kind: SentinelCluster
+metadata:
+  name: dell
+spec:
+  provider: vmware
+  nodes:
+  - name: example-cp
+    role: control-plane
+    ip: 198.51.100.10
+    guestManagement: ansible
+  - name: example-worker
+    role: worker
+    ip: 198.51.100.11
+    guestManagement: ansible
+  - name: example-gpu
+    role: worker
+    ip: 198.51.100.12
+    guestManagement: external
+  network:
+    nodeCIDR: 198.51.100.0/24
+    podCIDR: 10.202.0.0/16
+    serviceCIDR: 10.212.0.0/16
+    privateInterface: example0
+  ssh:
+    user: example
+    privateKeyPath: /home/example/.ssh/id_ed25519
+    knownHostsPath: /home/example/.ssh/known_hosts
+    requireCloudInit: false
+    requirePasswordlessSudo: false
+  kubernetes:
+    version: v1.37.2
+    packageVersion: 1.37.2-1.1
+    containerdVersion: 2.2.2-0ubuntu1.2
+    flannelVersion: v0.28.10
+    flannelSHA256: '0000000000000000000000000000000000000000000000000000000000000000'
+  host: {}
+  terraform:
+    root: dell
+    statePath: C:/Private/dell/terraform.tfstate
+    stateLineage: 33333333-3333-4333-8333-333333333333
+    clusterUID: 44444444-4444-4444-8444-444444444444
+    inputs:
+      kubeconfig_path: C:/Private/example-kubeconfig
+      kube_context: example-dell
+      release_name: datadog
+      namespace: datadog
+      chart_version: 3.274.0
+      datadog_values:
+        datadog:
+          apiKeyExistingSecret: example-datadog-secret
+          site: datadoghq.eu
+          clusterName: example-dell
+      gpu_node_name: example-gpu
+      runtime_class_name: nvidia
+      model_cache_path: /var/lib/example/models
+  vmware:
+    product: unknown
